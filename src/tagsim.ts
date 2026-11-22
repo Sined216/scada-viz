@@ -39,6 +39,6 @@ export function simTags(): SimTags {
     subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); },
     write(path, value) { overrides.set(path, value); notify(path); },
     start() { if (!iv) iv = setInterval(() => { for (const cb of [...listeners]) cb('*'); }, 250); },
-    stop() { if (iv) { clearInterval(iv); iv = undefined; } },
+    stop() { if (iv) { clearInterval(iv); iv = undefined; } overrides.clear(); },
   };
 }

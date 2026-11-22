@@ -15,7 +15,7 @@
         "required": ["name", "type", "x", "y"],
         "properties": {
           "name": { "type": "string" },
-          "type": { "type": "string" },
+          "type": { "type": "string", "minLength": 1 },
           "x": { "type": "number" },
           "y": { "type": "number" },
           "width": { "type": "number" },

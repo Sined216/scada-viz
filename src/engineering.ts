@@ -55,6 +55,7 @@ class ScreenEditor implements EditorInstance {
   private path: string;
 
   constructor(private ctx: EditorContext, private name: string) {
+    if (!/^[\w-]+$/.test(name)) throw new Error(`недопустимое имя экрана: "${name}"`);
     this.path = `modules/viz/screens/${name}.json`;
     injectStyles();
     this.element.className = 'viz-ed';

@@ -38,6 +38,7 @@ function wsTags(ws: WebSocket): WsHandle {
       if (msg.params?.state === 'closed') location.reload();
     }
   };
+  ws.addEventListener('close', () => location.reload());
 
   return {
     tags: {
@@ -104,6 +105,7 @@ let current: { dispose(): void } | undefined;
 let wsHandle: WsHandle | undefined;
 
 async function openScreen(name: string): Promise<void> {
+  el('err').textContent = '';
   const section = await api('/api/sections/viz');
   const key = Object.keys(section).find((k) => k === `screens/${name}.json`) ?? `screens/${name}.json`;
   const model = section[key] as ScreenModel;
