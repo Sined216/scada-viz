@@ -11,9 +11,10 @@
   "engineering": {
     "entry": "client/engineering.js",
     "nodes": [
-      { "id": "screens", "title": "Экраны", "icon": "screen", "kind": "container", "order": 100 }
+      { "id": "screens", "title": "Экраны", "icon": "screen", "kind": "command", "order": 100, "editor": "screens" }
     ],
     "editors": [
+      { "id": "screens", "title": "Экраны", "toolbar": [] },
       { "id": "screen", "title": "Экран", "multiple": true, "toolbar": ["addObject"] }
     ],
     "commands": [

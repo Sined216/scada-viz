@@ -1,7 +1,7 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
 // панель «Свойства» и команда «Добавить объект». Подключение — только через договор activate(shell).
 import { html, render, type TemplateResult } from 'lit';
-import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type Shell, type TreeNode } from '@scada/ui-sdk';
+import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type Shell } from '@scada/ui-sdk';
 import { OBJECT_TYPES, typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { simTags, type SimTags } from './tagsim.js';
 import './renderer.js'; // регистрация <scada-screen>
@@ -24,6 +24,10 @@ function injectStyles(): void {
   .viz-props label{display:block;margin:8px 0;color:#8fa3b5}
   .viz-props input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
   .viz-props input[type=color]{width:48px;height:28px;padding:0;border:0;background:none}
+  .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
+  .viz-row{padding:6px 8px;border:1px solid #1c2832;border-radius:4px;margin-bottom:4px;cursor:pointer}
+  .viz-row:hover{background:#1c2832}
+  .viz-new{flex:1;margin-right:6px;padding:5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
   `;
   document.head.append(s);
 }
@@ -263,22 +267,70 @@ class ScreenEditor implements EditorInstance {
   }
 }
 
+/** Список экранов: создать новый экран (файл modules/viz/screens/<имя>.json) и открыть существующий. */
+class ScreensEditor implements EditorInstance {
+  readonly element = document.createElement('div');
+  private names: string[] = [];
+  private newName = '';
+
+  constructor(private ctx: EditorContext) {
+    injectStyles();
+    this.element.className = 'viz-ed';
+    this.element.style.cssText = 'display:flex;flex-direction:column;min-height:0;flex:1';
+  }
+
+  async init(): Promise<this> { await this.reload(); return this; }
+
+  private async reload(): Promise<void> {
+    const files = await this.ctx.project.list('modules/viz/screens/', { draft: true });
+    this.names = files
+      .filter((f) => f.path.startsWith('modules/viz/screens/') && f.path.endsWith('.json'))
+      .map((f) => f.path.slice('modules/viz/screens/'.length, -'.json'.length))
+      .sort();
+    this.paint();
+  }
+
+  private async create(): Promise<void> {
+    const name = this.newName.trim();
+    if (!name) return;
+    if (!/^[\w-]+$/.test(name)) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя экрана: "${name}"` }); return; }
+    if (this.names.includes(name)) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: `экран "${name}" уже существует` }); return; }
+    const path = `modules/viz/screens/${name}.json`;
+    const doc: ScreenModel = { name, width: 1280, height: 720, background: '#0e141a', objects: [] };
+    try {
+      await this.ctx.project.write(path, JSON.stringify(doc, null, 2) + '\n', null);
+      await this.reload();
+      this.ctx.open({ kind: 'viz:screen', id: name });
+    } catch (e: any) {
+      this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: e?.message ?? String(e) });
+    }
+  }
+
+  private view(): TemplateResult {
+    return html`<div class="viz-ed">
+      <div class="viz-toolbar">
+        <input class="viz-new" placeholder="Имя нового экрана" .value=${this.newName}
+          @input=${(e: Event) => { this.newName = (e.target as HTMLInputElement).value; }}
+          @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter') void this.create(); }}>
+        <button @click=${() => void this.create()}>Создать</button>
+      </div>
+      <div class="viz-list">
+        ${this.names.length
+          ? this.names.map((n) => html`<div class="viz-row" @dblclick=${() => this.ctx.open({ kind: 'viz:screen', id: n })}>${n}</div>`)
+          : html`<div class="viz-hint">Экранов нет — введите имя и нажмите «Создать».</div>`}
+      </div>
+    </div>`;
+  }
+  private paint(): void { render(this.view(), this.element); }
+
+  save(): Promise<void> { return Promise.resolve(); }
+  dispose(): void {}
+}
+
 export const activate: Activate = (shell: Shell): void => {
   if (shell.version !== SHELL_VERSION) return;
+  shell.editors.register('screens', { open: (ctx: EditorContext) => new ScreensEditor(ctx).init() });
   shell.editors.register('screen', { open: (ctx: EditorContext) => new ScreenEditor(ctx, ctx.object.id).init() });
-  shell.tree.provide('screens', {
-    children: async (): Promise<TreeNode[]> => {
-      try {
-        const r = await fetch('/api/eng/files?prefix=modules/viz/screens/&draft=1');
-        const j = await r.json();
-        const files = (j.files ?? []) as Array<{ path: string }>;
-        return files.map((f) => {
-          const name = f.path.slice('modules/viz/screens/'.length, -'.json'.length);
-          return { id: `screen:${name}`, title: name, kind: 'command' as const, icon: 'screen', open: { kind: 'viz:screen', id: name } };
-        });
-      } catch { return []; }
-    },
-  });
   shell.commands.register('addObject', (c: CommandContext) => {
     const ed = c.editor as ScreenEditor | null;
     if (ed && typeof ed.addObject === 'function') ed.addObject();
