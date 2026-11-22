@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCADA — оператор</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0f14; color: #dce6ef; font: 14px/1.5 "Segoe UI", sans-serif; }
+  #login { max-width: 320px; margin: 15vh auto; padding: 20px; }
+  #login label { display: block; margin: 10px 0 4px; color: #8fa3b5; }
+  #login input { width: 100%; box-sizing: border-box; padding: 8px; background: #14202b; border: 1px solid #3a4a5a; color: #e6e6e6; border-radius: 4px; }
+  #login button { margin-top: 16px; padding: 8px 20px; background: #2E8B57; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+  #loginError { color: #e06c6c; min-height: 1.2em; margin-top: 8px; }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid #1c2832; }
+  header h1 { font-size: 15px; margin: 0; }
+  header select { padding: 5px 8px; background: #14202b; border: 1px solid #3a4a5a; color: #e6e6e6; border-radius: 4px; }
+  header button { padding: 5px 14px; background: #2b3a4a; color: #e6e6e6; border: 1px solid #4a5a6a; border-radius: 4px; cursor: pointer; }
+  .sp { flex: 1; }
+  #err { color: #e06c6c; font-size: 12px; }
+  #canvas { flex: 1; min-height: 0; }
+  #canvas scada-screen { display: block; width: 100%; height: 100%; }
+  #app { display: flex; flex-direction: column; height: 100vh; }
+  #screenTitle { color: #8fa3b5; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <h2>Вход</h2>
+  <label>Имя<input id="name"></label>
+  <label>Пароль<input id="password" type="password" onkeydown="if(event.key==='Enter')doLogin()"></label>
+  <button onclick="doLogin()">Войти</button>
+  <div id="loginError"></div>
+</div>
+<div id="app" hidden>
+  <header>
+    <h1>SCADA — экраны</h1>
+    <select id="screenList"></select>
+    <button id="openBtn">Открыть</button>
+    <span id="screenTitle"></span>
+    <span class="sp"></span>
+    <span id="err"></span>
+    <button onclick="logout()">Выход</button>
+  </header>
+  <div id="canvas"></div>
+</div>
+<script type="module" src="./operator.js"></script>
+</body>
+</html>

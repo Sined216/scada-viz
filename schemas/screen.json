@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Экран (формат экрана визуализации, версия 1)",
+  "type": "object",
+  "required": ["name", "width", "height", "objects"],
+  "properties": {
+    "name": { "type": "string" },
+    "width": { "type": "number", "minimum": 1 },
+    "height": { "type": "number", "minimum": 1 },
+    "background": { "type": "string" },
+    "objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "type", "x", "y"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "width": { "type": "number" },
+          "height": { "type": "number" },
+          "rotate": { "type": "number" },
+          "props": { "type": "object", "additionalProperties": true },
+          "dynamics": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["kind", "source"],
+              "properties": {
+                "kind": { "enum": ["tag", "ranges", "expression"] },
+                "source": { "type": "string" },
+                "ranges": {
+                  "type": "array",
+                  "items": { "type": "object", "required": ["value", "set"], "properties": { "value": {}, "set": {} } }
+                },
+                "default": {}
+              }
+            }
+          },
+          "events": {
+            "type": "object",
+            "properties": {
+              "click": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["action"],
+                  "properties": { "action": { "const": "setTag" }, "tag": { "type": "string" }, "value": {} }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
