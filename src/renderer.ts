@@ -26,8 +26,8 @@ function makeCtx(tags: TagSource, base: string): Ctx {
 export function fmt(v: unknown, format?: string): string {
   if (v === undefined || v === null) return '—';
   const m = /^%\.(\d+)f$/.exec(format ?? '');
-  if (m) return Number(v).toFixed(Number(m[1]));
-  if (format === '%d') return String(Math.trunc(Number(v)));
+  if (m) { const n = Number(v); return Number.isFinite(n) ? n.toFixed(Number(m[1])) : '—'; }
+  if (format === '%d') { const n = Number(v); return Number.isFinite(n) ? String(Math.trunc(n)) : '—'; }
   return String(v);
 }
 
@@ -78,7 +78,7 @@ def('base:value', (o, ctx) => {
 def('base:bar', (o, ctx) => {
   const v = num(ctx.get(String(o.props?.source ?? '')));
   const min = num(o.props?.min, 0), max = num(o.props?.max, 100);
-  const frac = Math.max(0, Math.min(1, (v - min) / (max - min)));
+  const frac = max === min ? 0 : Math.max(0, Math.min(1, (v - min) / (max - min)));
   const w = o.width ?? 100, h = o.height ?? 12;
   return svg`<rect x="0" y="0" width=${w} height=${h} fill="#0a1118" stroke="#3a4a5a" stroke-width="1"></rect>
     <rect x="1" y="1" width=${(w - 2) * frac} height=${h - 2} fill=${String(prop(o, 'fill', ctx) ?? '#2E8B57')}></rect>`;
