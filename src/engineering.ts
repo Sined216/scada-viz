@@ -141,7 +141,7 @@ class ScreenEditor implements EditorInstance {
     let n = o.name; let i = 2;
     while (this.doc.objects.some((x) => x.name === n)) n = `${o.name}${i++}`;
     o.name = n;
-    this.commit(() => { this.doc.objects.push(o); this.selected = this.doc.objects.length - 1; });
+    this.commit(() => { this.doc.objects.push(o); this.selected = this.doc.objects.length - 1; this.clampToScreen(o); });
     this.ctx.propsChanged();
   }
   removeSelected(): void {
@@ -157,6 +157,12 @@ class ScreenEditor implements EditorInstance {
   fitToWindow(): void { this.fit = true; this.paint(); }
   private workspaceStyle(): string {
     return this.fit ? 'width:100%;height:100%' : `width:${this.doc.width * this.zoom}px;height:${this.doc.height * this.zoom}px`;
+  }
+  /** Прижать объект к границам экрана (0 ≤ x ≤ ширина−w, 0 ≤ y ≤ высота−h). */
+  private clampToScreen(o: ScreenObject): void {
+    const { w, h } = bbox(o);
+    o.x = Math.min(Math.max(o.x, 0), Math.max(0, this.doc.width - w));
+    o.y = Math.min(Math.max(o.y, 0), Math.max(0, this.doc.height - h));
   }
 
   private toSvg(e: MouseEvent): { x: number; y: number } {
@@ -193,6 +199,7 @@ class ScreenEditor implements EditorInstance {
     const o = this.doc.objects[this.selected];
     o.x = this.snapVal(this.dragStart.ox + (p.x - this.dragStart.x));
     o.y = this.snapVal(this.dragStart.oy + (p.y - this.dragStart.y));
+    this.clampToScreen(o);
     this.revision++; // перерисовать холст на каждом шаге (объект движется вместе с курсором)
     this.paint();
   };
@@ -320,7 +327,10 @@ class ScreenEditor implements EditorInstance {
     render(html`<div class="viz-props">${fields}</div>`, el);
   }
   private setField(o: ScreenObject, key: string, value: unknown): void {
-    const apply = () => { (o as unknown as Record<string, unknown>)[key] = value; };
+    const apply = () => {
+      (o as unknown as Record<string, unknown>)[key] = value;
+      if (key === 'x' || key === 'y') this.clampToScreen(o);
+    };
     this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
     apply(); this.revision++; this.changed();
   }
