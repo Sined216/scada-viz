@@ -11,7 +11,7 @@
   "engineering": {
     "entry": "client/engineering.js",
     "nodes": [
-      { "id": "screens", "title": "Экраны", "icon": "screen", "kind": "container", "order": 100, "editor": "screens" }
+      { "id": "screens", "title": "Экраны", "icon": "screen", "iconPath": "M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6", "kind": "container", "order": 100, "editor": "screens" }
     ],
     "editors": [
       { "id": "screens", "title": "Экраны", "toolbar": [] },

@@ -3,7 +3,6 @@
 import { html, render, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
 import { OBJECT_TYPES, typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
-import { simTags, type SimTags } from './tagsim.js';
 import './renderer.js'; // регистрация <scada-screen>
 
 const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, write: () => {} };
@@ -50,8 +49,6 @@ class ScreenEditor implements EditorInstance {
   private doc!: ScreenModel;
   private base: string | null = null;
   private selected = -1;
-  private preview: SimTags | null = null;
-  private tags: TagSource = noopTags;
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private revision = 0;
@@ -115,11 +112,6 @@ class ScreenEditor implements EditorInstance {
     this.commit(() => { this.doc.objects.splice(this.selected, 1); this.selected = -1; });
     this.ctx.propsChanged();
   }
-  togglePreview(): void {
-    if (this.preview) { this.preview.stop(); this.preview = null; this.tags = noopTags; }
-    else { this.preview = simTags(); this.preview.start(); this.tags = this.preview; }
-    this.paint();
-  }
 
   private toSvg(e: MouseEvent): { x: number; y: number } {
     const svg = this.element.querySelector('.viz-overlay') as SVGSVGElement;
@@ -181,10 +173,9 @@ class ScreenEditor implements EditorInstance {
     return html`<div class="viz-ed">
       <div class="viz-toolbar">
         <button ?disabled=${this.selected < 0} @click=${() => this.removeSelected()}>Удалить</button>
-        <button class=${this.preview ? 'on' : ''} @click=${() => this.togglePreview()}>${this.preview ? 'Предпросмотр: вкл' : 'Предпросмотр'}</button>
       </div>
       <div class="viz-canvas">
-        <scada-screen .model=${this.doc} .tags=${this.tags} .rev=${this.revision}></scada-screen>
+        <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
         <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
           @mousedown=${this.onDown}>${this.selectionRect()}</svg>
       </div>
@@ -223,7 +214,7 @@ class ScreenEditor implements EditorInstance {
   }
   revisionOf(): number { return this.revision; }
   discard(): void { void this.ctx.project.draft(this.path, null).catch(() => {}); }
-  dispose(): void { this.preview?.stop(); window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); }
+  dispose(): void { window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); }
 
   properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
     return { sections: [{ id: 'obj', title: 'Объект', render: (el) => this.renderProps(el) }] };
