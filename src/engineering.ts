@@ -7,6 +7,9 @@ import './renderer.js'; // регистрация <scada-screen>
 
 const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, write: () => {} };
 
+interface GridSettings { size: number; snap: boolean; show: boolean }
+let gridSeq = 0;
+
 function injectStyles(): void {
   if (document.getElementById('viz-editor-style')) return;
   const s = document.createElement('style');
@@ -23,6 +26,9 @@ function injectStyles(): void {
   .viz-tool{display:block;width:100%;box-sizing:border-box;padding:6px 10px;text-align:left;background:#1c2832;color:#dce6ef;border:1px solid #2b3a4a;border-radius:4px;cursor:pointer}
   .viz-tool:hover{background:#253442;border-color:#3fae6d}
   .viz-hint{padding:4px 8px;color:#7a848e;font-size:11px;border-top:1px solid #1c2832}
+  .viz-gridset{display:flex;flex-wrap:wrap;gap:14px;padding:6px 8px;border-bottom:1px solid #1c2832;background:#131b23}
+  .viz-gridset label{display:flex;align-items:center;gap:5px;color:#8fa3b5;font-size:12px}
+  .viz-gridset input[type=number]{width:56px;padding:3px 5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
   .viz-props label{display:block;margin:8px 0;color:#8fa3b5}
   .viz-props input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
   .viz-props input[type=color]{width:48px;height:28px;padding:0;border:0;background:none}
@@ -56,6 +62,9 @@ class ScreenEditor implements EditorInstance {
   private dragging = false;
   private dragStart = { x: 0, y: 0, ox: 0, oy: 0 };
   private dragBefore = '';
+  private grid: GridSettings = { size: 20, snap: true, show: true };
+  private gridOpen = false;
+  private readonly gridId: string;
   private path: string;
 
   constructor(private ctx: EditorContext, private name: string) {
@@ -64,6 +73,14 @@ class ScreenEditor implements EditorInstance {
     injectStyles();
     this.element.className = 'viz-ed';
     this.element.style.cssText = 'display:flex;flex-direction:column;min-height:0;flex:1';
+    this.gridId = `viz-grid-${++gridSeq}`;
+    try {
+      const raw = localStorage.getItem('viz.grid');
+      if (raw) {
+        const g = JSON.parse(raw) as Partial<GridSettings>;
+        if (typeof g.size === 'number' && g.size >= 1) this.grid = { size: Math.round(g.size), snap: g.snap !== false, show: g.show !== false };
+      }
+    } catch { /* нет сохранённых настроек сетки */ }
   }
 
   async init(): Promise<this> {
@@ -112,6 +129,14 @@ class ScreenEditor implements EditorInstance {
     this.commit(() => { this.doc.objects.splice(this.selected, 1); this.selected = -1; });
     this.ctx.propsChanged();
   }
+  toggleGrid(): void { this.gridOpen = !this.gridOpen; this.paint(); }
+  private snapVal(v: number): number {
+    return this.grid.snap ? Math.round(v / this.grid.size) * this.grid.size : Math.round(v);
+  }
+  private saveGrid(): void {
+    try { localStorage.setItem('viz.grid', JSON.stringify(this.grid)); } catch { /* ignore */ }
+    this.paint();
+  }
 
   private toSvg(e: MouseEvent): { x: number; y: number } {
     const svg = this.element.querySelector('.viz-overlay') as SVGSVGElement;
@@ -145,8 +170,8 @@ class ScreenEditor implements EditorInstance {
     if (!this.dragging || this.selected < 0) return;
     const p = this.toSvg(e);
     const o = this.doc.objects[this.selected];
-    o.x = Math.round(this.dragStart.ox + (p.x - this.dragStart.x));
-    o.y = Math.round(this.dragStart.oy + (p.y - this.dragStart.y));
+    o.x = this.snapVal(this.dragStart.ox + (p.x - this.dragStart.x));
+    o.y = this.snapVal(this.dragStart.oy + (p.y - this.dragStart.y));
     this.revision++; // перерисовать холст на каждом шаге (объект движется вместе с курсором)
     this.paint();
   };
@@ -173,13 +198,19 @@ class ScreenEditor implements EditorInstance {
     return html`<div class="viz-ed">
       <div class="viz-toolbar">
         <button ?disabled=${this.selected < 0} @click=${() => this.removeSelected()}>Удалить</button>
+        <button class=${this.gridOpen ? 'on' : ''} @click=${() => this.toggleGrid()}>Сетка</button>
       </div>
+      ${this.gridOpen ? html`<div class="viz-gridset">
+        <label><input type="checkbox" .checked=${this.grid.show} @change=${(e: Event) => { this.grid.show = (e.target as HTMLInputElement).checked; this.saveGrid(); }}>Показывать</label>
+        <label><input type="checkbox" .checked=${this.grid.snap} @change=${(e: Event) => { this.grid.snap = (e.target as HTMLInputElement).checked; this.saveGrid(); }}>Привязка</label>
+        <label>Шаг, px <input type="number" min="1" max="200" .value=${String(this.grid.size)} @change=${(e: Event) => { const n = Math.round(Number((e.target as HTMLInputElement).value)); if (n >= 1) { this.grid.size = n; this.saveGrid(); } }}></label>
+      </div>` : html``}
       <div class="viz-canvas">
         <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
         <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-          @mousedown=${this.onDown}>${this.selectionRect()}</svg>
+          @mousedown=${this.onDown}>${this.grid.show ? html`<defs><pattern id=${this.gridId} width=${this.grid.size} height=${this.grid.size} patternUnits="userSpaceOnUse"><path d="M ${this.grid.size} 0 H 0 V ${this.grid.size}" fill="none" stroke="#243342" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
       </div>
-      <div class="viz-hint">Клик — выбрать объект, перетащить — переместить. Объекты для вставки — во вкладке «Тулбокс» правой панели; свойства — в нижней панели.</div>
+      <div class="viz-hint">Клик — выбрать объект, перетащить — переместить (привязка к сетке — кнопка «Сетка»). Объекты для вставки — во вкладке «Тулбокс» правой панели; свойства — в нижней панели.</div>
     </div>`;
   }
   private paint(): void { render(this.view(), this.element); }
