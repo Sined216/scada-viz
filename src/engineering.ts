@@ -1,6 +1,6 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
 // панель «Свойства» и команда «Добавить объект». Подключение — только через договор activate(shell).
-import { html, render, type TemplateResult } from 'lit';
+import { html, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
 import { OBJECT_TYPES, typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import './renderer.js'; // регистрация <scada-screen>
@@ -10,32 +10,53 @@ const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, w
 interface GridSettings { size: number; snap: boolean; show: boolean }
 let gridSeq = 0;
 
+function loadGrid(): GridSettings {
+  try {
+    const raw = localStorage.getItem('viz.grid');
+    if (raw) {
+      const g = JSON.parse(raw) as Partial<GridSettings>;
+      if (typeof g.size === 'number' && g.size >= 1) return { size: Math.round(g.size), snap: g.snap !== false, show: g.show !== false };
+    }
+  } catch { /* ignore */ }
+  return { size: 20, snap: true, show: true };
+}
+const gridState: GridSettings = loadGrid();
+function saveGrid(): void { try { localStorage.setItem('viz.grid', JSON.stringify(gridState)); } catch { /* ignore */ } }
+
+const iconTrash = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>`;
+const iconGrid = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>`;
+
 function injectStyles(): void {
   if (document.getElementById('viz-editor-style')) return;
   const s = document.createElement('style');
   s.id = 'viz-editor-style';
   s.textContent = `
-  .viz-ed{display:flex;flex-direction:column;min-height:0;flex:1;background:#0e141a;color:#dce6ef;font:13px/1.5 "Segoe UI",sans-serif}
-  .viz-toolbar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-bottom:1px solid #1c2832;background:#131b23}
-  .viz-toolbar button{padding:5px 10px;background:#2b3a4a;color:#e6e6e6;border:1px solid #4a5a6a;border-radius:4px;cursor:pointer}
-  .viz-toolbar button.on{background:#2E8B57;border-color:#3fae6d}
-  .viz-canvas{position:relative;flex:1;min-height:0;overflow:hidden}
+  .viz-ed{display:flex;flex-direction:column;min-height:0;flex:1;background:var(--work,#131F2B);color:var(--text,#E2EAF1);font-size:13px;line-height:1.5;font-family:var(--font-ui,system-ui)}
+  .viz-toolbar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-bottom:1px solid var(--line,#293C4D);background:var(--panel2,#1D2C3B)}
+  .viz-toolbar button{padding:5px 10px;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
+  .viz-toolbar button:hover{background:var(--hover,#24394A);border-color:var(--accent,#16B8A6)}
+  .viz-toolbar button.on{background:var(--accent,#16B8A6);border-color:var(--accent,#16B8A6);color:var(--accent-fg,#04282B)}
+  .viz-toolbar button.icon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0}
+  .viz-toolbar button.icon:disabled{opacity:.4;cursor:not-allowed}
+  .viz-canvas{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--work,#131F2B)}
   .viz-canvas scada-screen{display:block;width:100%;height:100%}
   .viz-overlay{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
   .viz-toolbox{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
-  .viz-tool{display:block;width:100%;box-sizing:border-box;padding:6px 10px;text-align:left;background:#1c2832;color:#dce6ef;border:1px solid #2b3a4a;border-radius:4px;cursor:pointer}
-  .viz-tool:hover{background:#253442;border-color:#3fae6d}
-  .viz-hint{padding:4px 8px;color:#7a848e;font-size:11px;border-top:1px solid #1c2832}
-  .viz-gridset{display:flex;flex-wrap:wrap;gap:14px;padding:6px 8px;border-bottom:1px solid #1c2832;background:#131b23}
-  .viz-gridset label{display:flex;align-items:center;gap:5px;color:#8fa3b5;font-size:12px}
-  .viz-gridset input[type=number]{width:56px;padding:3px 5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
-  .viz-props label{display:block;margin:8px 0;color:#8fa3b5}
-  .viz-props input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
+  .viz-tool{display:block;width:100%;box-sizing:border-box;padding:6px 10px;text-align:left;background:var(--panel2,#1D2C3B);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
+  .viz-tool:hover{background:var(--hover,#24394A);border-color:var(--accent,#16B8A6)}
+  .viz-hint{padding:4px 8px;color:var(--mute,#A7B8C7);font-size:11px;border-top:1px solid var(--line,#293C4D)}
+  .viz-gridset{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:6px 8px;border-bottom:1px solid var(--line,#293C4D);background:var(--panel2,#1D2C3B)}
+  .viz-gridset-title{color:var(--text,#E2EAF1);font-weight:600;font-size:12px}
+  .viz-gridset label{display:flex;align-items:center;gap:5px;color:var(--mute,#A7B8C7);font-size:12px}
+  .viz-gridset input[type=number]{width:56px;padding:3px 5px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
+  .viz-props label{display:block;margin:8px 0;color:var(--mute,#A7B8C7)}
+  .viz-props input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:5px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
+  .viz-props input:focus{outline:none;border-color:var(--accent,#16B8A6);box-shadow:0 0 0 2px var(--accent-bg,#12363E)}
   .viz-props input[type=color]{width:48px;height:28px;padding:0;border:0;background:none}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
-  .viz-row{padding:6px 8px;border:1px solid #1c2832;border-radius:4px;margin-bottom:4px;cursor:pointer}
-  .viz-row:hover{background:#1c2832}
-  .viz-new{flex:1;margin-right:6px;padding:5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
+  .viz-row{padding:6px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);margin-bottom:4px;cursor:pointer;font-family:var(--font-mono,monospace)}
+  .viz-row:hover{background:var(--hover,#24394A)}
+  .viz-new{flex:1;margin-right:6px;padding:5px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px);font-family:var(--font-mono,monospace)}
   `;
   document.head.append(s);
 }
@@ -62,8 +83,6 @@ class ScreenEditor implements EditorInstance {
   private dragging = false;
   private dragStart = { x: 0, y: 0, ox: 0, oy: 0 };
   private dragBefore = '';
-  private grid: GridSettings = { size: 20, snap: true, show: true };
-  private gridOpen = false;
   private readonly gridId: string;
   private path: string;
 
@@ -74,13 +93,6 @@ class ScreenEditor implements EditorInstance {
     this.element.className = 'viz-ed';
     this.element.style.cssText = 'display:flex;flex-direction:column;min-height:0;flex:1';
     this.gridId = `viz-grid-${++gridSeq}`;
-    try {
-      const raw = localStorage.getItem('viz.grid');
-      if (raw) {
-        const g = JSON.parse(raw) as Partial<GridSettings>;
-        if (typeof g.size === 'number' && g.size >= 1) this.grid = { size: Math.round(g.size), snap: g.snap !== false, show: g.show !== false };
-      }
-    } catch { /* нет сохранённых настроек сетки */ }
   }
 
   async init(): Promise<this> {
@@ -129,13 +141,9 @@ class ScreenEditor implements EditorInstance {
     this.commit(() => { this.doc.objects.splice(this.selected, 1); this.selected = -1; });
     this.ctx.propsChanged();
   }
-  toggleGrid(): void { this.gridOpen = !this.gridOpen; this.paint(); }
+  toggleGrid(): void { gridState.show = !gridState.show; saveGrid(); this.paint(); }
   private snapVal(v: number): number {
-    return this.grid.snap ? Math.round(v / this.grid.size) * this.grid.size : Math.round(v);
-  }
-  private saveGrid(): void {
-    try { localStorage.setItem('viz.grid', JSON.stringify(this.grid)); } catch { /* ignore */ }
-    this.paint();
+    return gridState.snap ? Math.round(v / gridState.size) * gridState.size : Math.round(v);
   }
 
   private toSvg(e: MouseEvent): { x: number; y: number } {
@@ -191,26 +199,21 @@ class ScreenEditor implements EditorInstance {
     if (this.selected < 0) return html``;
     const o = this.doc.objects[this.selected];
     const { w, h } = bbox(o);
-    return html`<rect x=${o.x - 3} y=${o.y - 3} width=${w + 6} height=${h + 6} fill="none" stroke="#f1c40f" stroke-width="2" stroke-dasharray="6 3"></rect>`;
+    return html`<rect x=${o.x - 3} y=${o.y - 3} width=${w + 6} height=${h + 6} fill="none" stroke="#16B8A6" stroke-width="2" stroke-dasharray="6 3"></rect>`;
   }
 
   private view(): TemplateResult {
     return html`<div class="viz-ed">
       <div class="viz-toolbar">
-        <button ?disabled=${this.selected < 0} @click=${() => this.removeSelected()}>Удалить</button>
-        <button class=${this.gridOpen ? 'on' : ''} @click=${() => this.toggleGrid()}>Сетка</button>
+        <button class="icon" title="Удалить выбранный объект" ?disabled=${this.selected < 0} @click=${() => this.removeSelected()}>${iconTrash}</button>
+        <button class="icon ${gridState.show ? 'on' : ''}" title="Показать/скрыть сетку" @click=${() => this.toggleGrid()}>${iconGrid}</button>
       </div>
-      ${this.gridOpen ? html`<div class="viz-gridset">
-        <label><input type="checkbox" .checked=${this.grid.show} @change=${(e: Event) => { this.grid.show = (e.target as HTMLInputElement).checked; this.saveGrid(); }}>Показывать</label>
-        <label><input type="checkbox" .checked=${this.grid.snap} @change=${(e: Event) => { this.grid.snap = (e.target as HTMLInputElement).checked; this.saveGrid(); }}>Привязка</label>
-        <label>Шаг, px <input type="number" min="1" max="200" .value=${String(this.grid.size)} @change=${(e: Event) => { const n = Math.round(Number((e.target as HTMLInputElement).value)); if (n >= 1) { this.grid.size = n; this.saveGrid(); } }}></label>
-      </div>` : html``}
       <div class="viz-canvas">
         <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
         <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-          @mousedown=${this.onDown}>${this.grid.show ? html`<defs><pattern id=${this.gridId} width=${this.grid.size} height=${this.grid.size} patternUnits="userSpaceOnUse"><path d="M ${this.grid.size} 0 H 0 V ${this.grid.size}" fill="none" stroke="#243342" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
+          @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><path d="M ${gridState.size} 0 H 0 V ${gridState.size}" fill="none" stroke="#243342" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
       </div>
-      <div class="viz-hint">Клик — выбрать объект, перетащить — переместить (привязка к сетке — кнопка «Сетка»). Объекты для вставки — во вкладке «Тулбокс» правой панели; свойства — в нижней панели.</div>
+      <div class="viz-hint">Клик — выбрать, перетащить — переместить. Сетка и привязка — в настройках «Экраны»; объекты — вкладка «Тулбокс» справа; свойства — нижняя панель.</div>
     </div>`;
   }
   private paint(): void { render(this.view(), this.element); }
@@ -337,6 +340,12 @@ class ScreensEditor implements EditorInstance {
           @input=${(e: Event) => { this.newName = (e.target as HTMLInputElement).value; }}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter') void this.create(); }}>
         <button @click=${() => void this.create()}>Создать</button>
+      </div>
+      <div class="viz-gridset">
+        <span class="viz-gridset-title">Сетка экранов</span>
+        <label><input type="checkbox" .checked=${gridState.show} @change=${(e: Event) => { gridState.show = (e.target as HTMLInputElement).checked; saveGrid(); this.paint(); }}>Показывать</label>
+        <label><input type="checkbox" .checked=${gridState.snap} @change=${(e: Event) => { gridState.snap = (e.target as HTMLInputElement).checked; saveGrid(); this.paint(); }}>Привязка</label>
+        <label>Шаг, px <input type="number" min="1" max="200" .value=${String(gridState.size)} @change=${(e: Event) => { const n = Math.round(Number((e.target as HTMLInputElement).value)); if (n >= 1) { gridState.size = n; saveGrid(); this.paint(); } }}></label>
       </div>
       <div class="viz-list">
         ${this.names.length
