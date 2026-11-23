@@ -1,7 +1,7 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
 // панель «Свойства» и команда «Добавить объект». Подключение — только через договор activate(shell).
 import { html, render, type TemplateResult } from 'lit';
-import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type Shell } from '@scada/ui-sdk';
+import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
 import { OBJECT_TYPES, typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { simTags, type SimTags } from './tagsim.js';
 import './renderer.js'; // регистрация <scada-screen>
@@ -20,6 +20,9 @@ function injectStyles(): void {
   .viz-canvas{position:relative;flex:1;min-height:0;overflow:hidden}
   .viz-canvas scada-screen{display:block;width:100%;height:100%}
   .viz-overlay{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+  .viz-toolbox{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+  .viz-tool{display:block;width:100%;box-sizing:border-box;padding:6px 10px;text-align:left;background:#1c2832;color:#dce6ef;border:1px solid #2b3a4a;border-radius:4px;cursor:pointer}
+  .viz-tool:hover{background:#253442;border-color:#3fae6d}
   .viz-hint{padding:4px 8px;color:#7a848e;font-size:11px;border-top:1px solid #1c2832}
   .viz-props label{display:block;margin:8px 0;color:#8fa3b5}
   .viz-props input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:5px;background:#14202b;border:1px solid #3a4a5a;color:#e6e6e6;border-radius:3px}
@@ -152,6 +155,7 @@ class ScreenEditor implements EditorInstance {
     const o = this.doc.objects[this.selected];
     o.x = Math.round(this.dragStart.ox + (p.x - this.dragStart.x));
     o.y = Math.round(this.dragStart.oy + (p.y - this.dragStart.y));
+    this.revision++; // перерисовать холст на каждом шаге (объект движется вместе с курсором)
     this.paint();
   };
   private onUp = (): void => {
@@ -176,8 +180,6 @@ class ScreenEditor implements EditorInstance {
   private view(): TemplateResult {
     return html`<div class="viz-ed">
       <div class="viz-toolbar">
-        ${OBJECT_TYPES.map((t) => html`<button @click=${() => this.addObject(t.type)}>${t.label}</button>`)}
-        <span style="flex:1"></span>
         <button ?disabled=${this.selected < 0} @click=${() => this.removeSelected()}>Удалить</button>
         <button class=${this.preview ? 'on' : ''} @click=${() => this.togglePreview()}>${this.preview ? 'Предпросмотр: вкл' : 'Предпросмотр'}</button>
       </div>
@@ -186,7 +188,7 @@ class ScreenEditor implements EditorInstance {
         <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
           @mousedown=${this.onDown}>${this.selectionRect()}</svg>
       </div>
-      <div class="viz-hint">Клик — выбрать объект, перетащить — переместить. Панель «Свойства» внизу правит выбранный объект.</div>
+      <div class="viz-hint">Клик — выбрать объект, перетащить — переместить. Объекты для вставки — во вкладке «Тулбокс» правой панели; свойства — в нижней панели.</div>
     </div>`;
   }
   private paint(): void { render(this.view(), this.element); }
@@ -334,5 +336,33 @@ export const activate: Activate = (shell: Shell): void => {
   shell.commands.register('addObject', (c: CommandContext) => {
     const ed = c.editor as ScreenEditor | null;
     if (ed && typeof ed.addObject === 'function') ed.addObject();
+  });
+  // Тулбокс — вкладка правой панели (рядом с «Библиотеки»); видна только при активном редакторе экрана.
+  shell.panels.register('toolbox', {
+    title: 'Тулбокс',
+    when: 'editor:screen',
+    render(el: HTMLElement, active: PanelContext): void {
+      const ed = active.editor as ScreenEditor | null;
+      render(html`<div class="viz-toolbox">
+        ${OBJECT_TYPES.map((t) => html`<button class="viz-tool" title=${t.label} @click=${() => ed?.addObject?.(t.type)}>${t.label}</button>`)}
+      </div>`, el);
+    },
+  });
+  // Узел «Экраны» раскрывается как «Типы»/«Теги»: каждый экран — команда, открывающая редактор.
+  shell.tree.provide('screens', {
+    children: async (): Promise<TreeNode[]> => {
+      try {
+        const r = await fetch('/api/eng/files?prefix=' + encodeURIComponent('modules/viz/screens/') + '&draft=1');
+        if (!r.ok) return [];
+        const j = (await r.json()) as { files?: Array<{ path: string }> };
+        return (j.files ?? [])
+          .filter((f) => f.path.startsWith('modules/viz/screens/') && f.path.endsWith('.json'))
+          .map((f) => {
+            const name = f.path.slice('modules/viz/screens/'.length, -'.json'.length);
+            return { id: `screen:${name}`, title: name, kind: 'command' as const, icon: 'screen', open: { kind: 'viz:screen', id: name } };
+          })
+          .sort((a, b) => a.title.localeCompare(b.title));
+      } catch { return []; }
+    },
   });
 };
