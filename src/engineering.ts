@@ -25,6 +25,9 @@ function saveGrid(): void { try { localStorage.setItem('viz.grid', JSON.stringif
 
 const iconTrash = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>`;
 const iconGrid = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>`;
+const iconZoomIn = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
+const iconZoomOut = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>`;
+const iconFit = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>`;
 
 function injectStyles(): void {
   if (document.getElementById('viz-editor-style')) return;
@@ -38,9 +41,12 @@ function injectStyles(): void {
   .viz-toolbar button.on{background:var(--accent,#16B8A6);border-color:var(--accent,#16B8A6);color:var(--accent-fg,#04282B)}
   .viz-toolbar button.icon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0}
   .viz-toolbar button.icon:disabled{opacity:.4;cursor:not-allowed}
-  .viz-canvas{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--work,#131F2B)}
-  .viz-canvas scada-screen{display:block;width:100%;height:100%}
+  .viz-canvas{position:relative;flex:1;min-height:0;overflow:auto;background:var(--work,#131F2B);display:flex}
+  .viz-workspace{position:relative;margin:auto;flex:0 0 auto}
+  .viz-workspace scada-screen{display:block;width:100%;height:100%}
   .viz-overlay{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+  .viz-spacer{flex:1}
+  .viz-zoom{color:var(--mute,#A7B8C7);font-size:12px;min-width:44px;text-align:center;line-height:28px}
   .viz-toolbox{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
   .viz-tool{display:block;width:100%;box-sizing:border-box;padding:6px 10px;text-align:left;background:var(--panel2,#1D2C3B);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
   .viz-tool:hover{background:var(--hover,#24394A);border-color:var(--accent,#16B8A6)}
@@ -84,6 +90,8 @@ class ScreenEditor implements EditorInstance {
   private dragStart = { x: 0, y: 0, ox: 0, oy: 0 };
   private dragBefore = '';
   private readonly gridId: string;
+  private zoom = 1;
+  private fit = true;
   private path: string;
 
   constructor(private ctx: EditorContext, private name: string) {
@@ -144,6 +152,11 @@ class ScreenEditor implements EditorInstance {
   toggleGrid(): void { gridState.show = !gridState.show; saveGrid(); this.paint(); }
   private snapVal(v: number): number {
     return gridState.snap ? Math.round(v / gridState.size) * gridState.size : Math.round(v);
+  }
+  zoomBy(factor: number): void { this.fit = false; this.zoom = Math.min(8, Math.max(0.1, this.zoom * factor)); this.paint(); }
+  fitToWindow(): void { this.fit = true; this.paint(); }
+  private workspaceStyle(): string {
+    return this.fit ? 'width:100%;height:100%' : `width:${this.doc.width * this.zoom}px;height:${this.doc.height * this.zoom}px`;
   }
 
   private toSvg(e: MouseEvent): { x: number; y: number } {
@@ -207,13 +220,20 @@ class ScreenEditor implements EditorInstance {
       <div class="viz-toolbar">
         <button class="icon" title="Удалить выбранный объект" ?disabled=${this.selected < 0} @click=${() => this.removeSelected()}>${iconTrash}</button>
         <button class="icon ${gridState.show ? 'on' : ''}" title="Показать/скрыть сетку" @click=${() => this.toggleGrid()}>${iconGrid}</button>
+        <span class="viz-spacer"></span>
+        <button class="icon" title="Уменьшить" @click=${() => this.zoomBy(1 / 1.25)}>${iconZoomOut}</button>
+        <span class="viz-zoom">${this.fit ? 'Вписать' : `${Math.round(this.zoom * 100)}%`}</span>
+        <button class="icon" title="Увеличить" @click=${() => this.zoomBy(1.25)}>${iconZoomIn}</button>
+        <button class="icon ${this.fit ? 'on' : ''}" title="Вписать в окно" @click=${() => this.fitToWindow()}>${iconFit}</button>
       </div>
       <div class="viz-canvas">
-        <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
-        <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-          @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><path d="M ${gridState.size} 0 H 0 V ${gridState.size}" fill="none" stroke="#243342" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
+        <div class="viz-workspace" style=${this.workspaceStyle()}>
+          <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
+          <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
+            @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><path d="M ${gridState.size} 0 H 0 V ${gridState.size}" fill="none" stroke="#243342" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
+        </div>
       </div>
-      <div class="viz-hint">Клик — выбрать, перетащить — переместить. Сетка и привязка — в настройках «Экраны»; объекты — вкладка «Тулбокс» справа; свойства — нижняя панель.</div>
+      <div class="viz-hint">Клик — выбрать, перетащить — переместить. Размер окна — в свойствах «Экран»; сетка/привязка — в настройках «Экраны»; объекты — вкладка «Тулбокс» справа.</div>
     </div>`;
   }
   private paint(): void { render(this.view(), this.element); }
@@ -251,7 +271,23 @@ class ScreenEditor implements EditorInstance {
   dispose(): void { window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); }
 
   properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
-    return { sections: [{ id: 'obj', title: 'Объект', render: (el) => this.renderProps(el) }] };
+    return { sections: [
+      { id: 'screen', title: 'Экран', render: (el) => this.renderScreenProps(el) },
+      ...(this.selected >= 0 ? [{ id: 'obj', title: 'Объект', render: (el: HTMLElement) => this.renderProps(el) }] : []),
+    ] };
+  }
+  private renderScreenProps(el: HTMLElement): void {
+    const toPx = (v: string): number => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? n : 1; };
+    const set = (key: 'width' | 'height' | 'background', value: unknown): void => {
+      this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+      (this.doc as unknown as Record<string, unknown>)[key] = value;
+      this.revision++; this.changed();
+    };
+    render(html`<div class="viz-props">
+      <label>Ширина, px<input type="number" min="1" .value=${String(this.doc.width)} @input=${(e: Event) => set('width', toPx((e.target as HTMLInputElement).value))}></label>
+      <label>Высота, px<input type="number" min="1" .value=${String(this.doc.height)} @input=${(e: Event) => set('height', toPx((e.target as HTMLInputElement).value))}></label>
+      <label>Фон<input type="color" .value=${String(this.doc.background ?? '#0e141a')} @input=${(e: Event) => set('background', (e.target as HTMLInputElement).value)}></label>
+    </div>`, el);
   }
   private renderProps(el: HTMLElement): void {
     const o = this.doc.objects[this.selected];
