@@ -23,11 +23,11 @@ function loadGrid(): GridSettings {
 const gridState: GridSettings = loadGrid();
 function saveGrid(): void { try { localStorage.setItem('viz.grid', JSON.stringify(gridState)); } catch { /* ignore */ } }
 
-const iconTrash = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>`;
-const iconGrid = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>`;
-const iconZoomIn = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
-const iconZoomOut = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>`;
-const iconFit = svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>`;
+const iconTrash = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5h9M6 4.5v-2h4v2M4.5 4.5l.5 9h6l.5-9"/></svg>`;
+const iconGrid = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2zM8 2v12M2 8h12"/></svg>`;
+const iconZoomIn = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
+const iconZoomOut = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>`;
+const iconFit = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>`;
 
 function injectStyles(): void {
   if (document.getElementById('viz-editor-style')) return;
@@ -219,7 +219,7 @@ class ScreenEditor implements EditorInstance {
     if (this.selected < 0) return html``;
     const o = this.doc.objects[this.selected];
     const { w, h } = bbox(o);
-    return html`<rect x=${o.x - 3} y=${o.y - 3} width=${w + 6} height=${h + 6} fill="none" stroke="#16B8A6" stroke-width="2" stroke-dasharray="6 3"></rect>`;
+    return html`<rect x=${o.x - 3} y=${o.y - 3} width=${w + 6} height=${h + 6} fill="none" style="stroke:var(--accent)" stroke-width="2" stroke-dasharray="6 3"></rect>`;
   }
 
   private view(): TemplateResult {
@@ -237,7 +237,7 @@ class ScreenEditor implements EditorInstance {
         <div class="viz-workspace" style=${this.workspaceStyle()}>
           <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-            @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><path d="M ${gridState.size} 0 H 0 V ${gridState.size}" fill="none" stroke="#243342" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
+            @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><path d="M ${gridState.size} 0 H 0 V ${gridState.size}" fill="none" style="stroke:var(--line)" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
         </div>
       </div>
       <div class="viz-hint">Клик — выбрать, перетащить — переместить. Размер окна — в свойствах «Экран»; сетка/привязка — в настройках «Экраны»; объекты — вкладка «Тулбокс» справа.</div>
