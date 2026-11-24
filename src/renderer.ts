@@ -52,7 +52,7 @@ type RenderFn = (o: ScreenObject, ctx: Ctx) => TemplateResult;
 const objects = new Map<string, RenderFn>();
 function def(type: string, fn: RenderFn): void { objects.set(type, fn); }
 
-def('base:text', (o, ctx) => svg`<text x="0" y="0" fill=${String(prop(o, 'fill', ctx) ?? '#e6e6e6')}
+def('base:text', (o, ctx) => svg`<text x="0" y="0" dominant-baseline="text-before-edge" fill=${String(prop(o, 'fill', ctx) ?? '#e6e6e6')}
   font-size=${num(prop(o, 'size', ctx), 16)} font-family="Segoe UI, sans-serif">${String(prop(o, 'text', ctx) ?? '')}</text>`);
 
 def('base:rect', (o, ctx) => svg`<rect x="0" y="0" width=${o.width ?? 0} height=${o.height ?? 0}
@@ -105,7 +105,7 @@ def('base:value', (o, ctx) => {
   const q = ctx.qual(src);
   const fill = q === 0 ? String(prop(o, 'fill', ctx) ?? '#e6e6e6') : '#7a848e';
   const text = fmt(ctx.get(src), String(o.props?.format ?? '')) + String(o.props?.unit ?? '');
-  return svg`<text x="0" y="0" fill=${fill} font-size=${num(prop(o, 'size', ctx), 16)} font-family="Consolas, monospace">${text}</text>`;
+  return svg`<text x="0" y="0" dominant-baseline="text-before-edge" fill=${fill} font-size=${num(prop(o, 'size', ctx), 16)} font-family="Consolas, monospace">${text}</text>`;
 });
 
 def('base:bar', (o, ctx) => {
@@ -188,12 +188,14 @@ export function collectTagPaths(model: ScreenModel): string[] {
 }
 
 export class ScadaScreen extends LitElement {
-  static override properties = { model: { type: Object }, tags: { type: Object }, rev: { type: Number }, tick: { state: true } };
+  static override properties = { model: { type: Object }, tags: { type: Object }, rev: { type: Number }, tick: { state: true }, grid: { type: Number } };
   declare model?: ScreenModel;
   declare tags?: TagSource;
   declare rev?: number;
+  declare grid?: number;
   declare tick: number;
   private unsub?: () => void;
+  private readonly gridPat = 'vz' + Math.random().toString(36).slice(2, 8);
 
   constructor() { super(); this.tick = 0; }
 
@@ -219,9 +221,11 @@ export class ScadaScreen extends LitElement {
   override render(): TemplateResult {
     const m = this.model;
     if (!m || !this.tags) return svg``;
+    const g = this.grid ?? 0;
     return svg`<svg viewBox="0 0 ${m.width} ${m.height}" width="100%" height="100%"
       preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
+      ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style="fill:var(--mute,#A7B8C7);opacity:.5"/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
       ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, o.props?.tag ? String(o.props.tag) : '')))}
     </svg>`;
   }

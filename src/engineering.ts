@@ -10,7 +10,6 @@ const SCREENS_PREFIX = `modules/${MODULE_ID}/screens/`;
 const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, write: () => {} };
 
 interface GridSettings { size: number; snap: boolean; show: boolean }
-let gridSeq = 0;
 
 function loadGrid(): GridSettings {
   try {
@@ -129,7 +128,6 @@ class ScreenEditor implements EditorInstance {
   private dragBefore = '';
   private resizing: string | null = null;
   private resizeStart = { x: 0, y: 0, ox: 0, oy: 0, ow: 0, oh: 0 };
-  private readonly gridId: string;
   private zoom = 1;
   private fit = true;
   private path: string;
@@ -140,7 +138,6 @@ class ScreenEditor implements EditorInstance {
     injectStyles();
     this.element.className = 'viz-ed';
     this.element.style.cssText = 'display:flex;flex-direction:column;min-height:0;flex:1';
-    this.gridId = `viz-grid-${++gridSeq}`;
   }
 
   async init(): Promise<this> {
@@ -318,9 +315,9 @@ class ScreenEditor implements EditorInstance {
       </div>
       <div class="viz-canvas">
         <div class="viz-workspace" style=${this.workspaceStyle()}>
-          <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
+          <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-            @mousedown=${this.onDown}>${gridState.show ? svg`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style="fill:var(--mute,#A7B8C7);opacity:.85"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : svg``}${this.selectionRect()}</svg>
+            @mousedown=${this.onDown}>${this.selectionRect()}</svg>
         </div>
       </div>
       <div class="viz-hint">Клик — выбрать, перетащить — переместить. Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
