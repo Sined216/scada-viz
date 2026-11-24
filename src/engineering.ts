@@ -29,6 +29,8 @@ const iconGrid = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><pa
 const iconZoomIn = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
 const iconZoomOut = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>`;
 const iconFit = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>`;
+const iconFront = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10M8 13.5V5.5M4.5 9L8 5.5l3.5 3.5"/></svg>`;
+const iconBack = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13.5h10M8 2.5V10.5M4.5 7L8 10.5l3.5-3.5"/></svg>`;
 
 function cursorOf(id: string): string {
   if (id === 'n' || id === 's') return 'ns-resize';
@@ -96,6 +98,17 @@ function injectStyles(): void {
   .viz-props input[type=color]{width:34px;height:24px;padding:0;border:1px solid var(--line,#293C4D);background:none;flex:none}
   .viz-props .viz-color{display:flex;align-items:center;gap:8px}
   .viz-props .viz-color code{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace)}
+  .viz-layers{display:flex;flex-direction:column;gap:6px}
+  .viz-layers-btns{display:flex;gap:6px;flex-wrap:wrap}
+  .viz-layers-btns button{padding:4px 8px;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
+  .viz-layers-btns button:hover:not(:disabled){border-color:var(--accent,#16B8A6)}
+  .viz-layers-btns button:disabled{opacity:.4;cursor:not-allowed}
+  .viz-layers-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow:auto}
+  .viz-layer{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer;background:var(--panel2,#1D2C3B)}
+  .viz-layer:hover{border-color:var(--accent,#16B8A6)}
+  .viz-layer.act{background:var(--sel,#1E3A4E);border-color:var(--accent,#16B8A6)}
+  .viz-layer-type{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px}
+  .viz-layers-empty{padding:8px;color:var(--mute,#A7B8C7)}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
   .viz-list .viz-row{padding:6px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);margin-bottom:4px;cursor:pointer;font-family:var(--font-mono,monospace)}
   .viz-list .viz-row:hover{background:var(--hover,#24394A)}
@@ -114,18 +127,31 @@ const bbox = (o: ScreenObject): { w: number; h: number } => {
   return { w: o.width ?? 20, h: o.height ?? 20 };
 };
 
+function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 class ScreenEditor implements EditorInstance {
   readonly element = document.createElement('div');
   private doc!: ScreenModel;
   private base: string | null = null;
-  private selected = -1;
+  /** Выбранные объекты (индексы в doc.objects). Primary — последний добавленный. */
+  private sel = new Set<number>();
+  private get primary(): number { const a = [...this.sel]; return a.length ? a[a.length - 1] : -1; }
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private revision = 0;
   private savedRevision = 0;
   private dragging = false;
-  private dragStart = { x: 0, y: 0, ox: 0, oy: 0 };
+  private dragStart = { x: 0, y: 0 };
+  private dragOrig: Array<{ i: number; x: number; y: number }> = [];
   private dragBefore = '';
+  private marquee: { x1: number; y1: number; x2: number; y2: number } | null = null;
   private resizing: string | null = null;
   private resizeStart = { x: 0, y: 0, ox: 0, oy: 0, ow: 0, oh: 0 };
   private zoom = 1;
@@ -163,9 +189,18 @@ class ScreenEditor implements EditorInstance {
     this.paint();
     this.ctx.propsChanged();
   }
-  private pick(index: number): void {
-    this.selected = index;
-    this.ctx.select(index >= 0 ? `screen:${this.name}#${this.doc.objects[index].name}` : null);
+  private pickOne(index: number): void {
+    this.sel.clear();
+    if (index >= 0) this.sel.add(index);
+    this.afterSelect();
+  }
+  /** Выбрать один объект (для панели «Слои»). */
+  selectOnly(index: number): void { this.pickOne(index); }
+  isSelected(index: number): boolean { return this.sel.has(index); }
+  private afterSelect(): void {
+    const p = this.primary;
+    const o = p >= 0 ? this.doc.objects[p] : null;
+    this.ctx.select(o ? `screen:${this.name}#${o.name}` : null);
     this.ctx.propsChanged();
     this.paint();
   }
@@ -178,13 +213,26 @@ class ScreenEditor implements EditorInstance {
     let n = o.name; let i = 2;
     while (this.doc.objects.some((x) => x.name === n)) n = `${o.name}${i++}`;
     o.name = n;
-    this.commit(() => { this.doc.objects.push(o); this.selected = this.doc.objects.length - 1; this.clampToScreen(o); });
-    this.ctx.propsChanged();
+    this.sel = new Set([this.doc.objects.length]);
+    this.commit(() => { this.doc.objects.push(o); this.clampToScreen(o); });
   }
   removeSelected(): void {
-    if (this.selected < 0) return;
-    this.commit(() => { this.doc.objects.splice(this.selected, 1); this.selected = -1; });
-    this.ctx.propsChanged();
+    if (!this.sel.size) return;
+    this.commit(() => { this.doc.objects = this.doc.objects.filter((_, i) => !this.sel.has(i)); this.sel.clear(); });
+  }
+  /** Порядок отображения: выделенные — на передний/задний план (по z-порядку массива). */
+  reorder(mode: 'front' | 'back'): void {
+    if (!this.sel.size) return;
+    const chosen = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]);
+    const rest = this.doc.objects.filter((_, i) => !this.sel.has(i));
+    const next = mode === 'front' ? [...rest, ...chosen] : [...chosen, ...rest];
+    this.commit(() => { this.doc.objects = next; });
+    this.sel = new Set(chosen.map((o) => next.indexOf(o)));
+    this.afterSelect();
+  }
+  /** Список объектов для панели слоёв (порядок отображения). */
+  listObjects(): Array<{ i: number; name: string; type: string }> {
+    return this.doc.objects.map((o, i) => ({ i, name: o.name, type: o.type }));
   }
   toggleGrid(): void { gridState.show = !gridState.show; saveGrid(); this.paint(); }
   private snapVal(v: number): number {
@@ -211,8 +259,13 @@ class ScreenEditor implements EditorInstance {
     return { x: (e.clientX - r.left - ox) / scale, y: (e.clientY - r.top - oy) / scale };
   }
   private hit(x: number, y: number): number {
+    const tol = 5;
     for (let i = this.doc.objects.length - 1; i >= 0; i--) {
       const o = this.doc.objects[i];
+      if (o.type === 'base:line') {
+        if (distToSegment(x, y, o.x, o.y, o.x + (o.width ?? 0), o.y + (o.height ?? 0)) <= tol) return i;
+        continue;
+      }
       const { w, h } = bbox(o);
       if (x >= o.x && x <= o.x + w && y >= o.y && y <= o.y + h) return i;
     }
@@ -220,8 +273,8 @@ class ScreenEditor implements EditorInstance {
   }
   private onDown = (e: MouseEvent): void => {
     const handle = (e.target as SVGElement | null)?.getAttribute?.('data-handle') ?? null;
-    if (handle && this.selected >= 0) {
-      const o = this.doc.objects[this.selected];
+    if (handle && this.primary >= 0) {
+      const o = this.doc.objects[this.primary];
       const { w, h } = bbox(o);
       const p0 = this.toSvg(e);
       this.resizing = handle;
@@ -234,18 +287,37 @@ class ScreenEditor implements EditorInstance {
     }
     const p = this.toSvg(e);
     const i = this.hit(p.x, p.y);
-    this.pick(i);
-    if (i < 0) return;
-    const o = this.doc.objects[i];
+    if (i < 0) {
+      // пустое место — рамка выделения (мультивыбор)
+      this.marquee = { x1: p.x, y1: p.y, x2: p.x, y2: p.y };
+      if (!e.shiftKey) this.sel.clear();
+      window.addEventListener('mousemove', this.onMove);
+      window.addEventListener('mouseup', this.onUp);
+      return;
+    }
+    if (e.shiftKey || e.ctrlKey) {
+      if (this.sel.has(i)) this.sel.delete(i); else this.sel.add(i);
+      this.afterSelect();
+      return;
+    }
+    if (!this.sel.has(i)) this.pickOne(i);
     this.dragging = true;
     this.dragBefore = JSON.stringify(this.doc);
-    this.dragStart = { x: p.x, y: p.y, ox: o.x, oy: o.y };
+    this.dragStart = { x: p.x, y: p.y };
+    this.dragOrig = [...this.sel].map((k) => ({ i: k, x: this.doc.objects[k].x, y: this.doc.objects[k].y }));
     window.addEventListener('mousemove', this.onMove);
     window.addEventListener('mouseup', this.onUp);
   };
   private onMove = (e: MouseEvent): void => {
-    if (this.resizing && this.selected >= 0) {
-      const o = this.doc.objects[this.selected];
+    if (this.marquee) {
+      const p = this.toSvg(e);
+      this.marquee.x2 = p.x; this.marquee.y2 = p.y;
+      this.revision++;
+      this.paint();
+      return;
+    }
+    if (this.resizing && this.primary >= 0) {
+      const o = this.doc.objects[this.primary];
       if (o.width === undefined && o.height === undefined) return;
       const p = this.toSvg(e);
       const dx = p.x - this.resizeStart.x, dy = p.y - this.resizeStart.y;
@@ -266,16 +338,34 @@ class ScreenEditor implements EditorInstance {
       this.paint();
       return;
     }
-    if (!this.dragging || this.selected < 0) return;
+    if (!this.dragging || !this.sel.size) return;
     const p = this.toSvg(e);
-    const o = this.doc.objects[this.selected];
-    o.x = this.snapVal(this.dragStart.ox + (p.x - this.dragStart.x));
-    o.y = this.snapVal(this.dragStart.oy + (p.y - this.dragStart.y));
-    this.clampToScreen(o);
+    const dx = p.x - this.dragStart.x, dy = p.y - this.dragStart.y;
+    for (const d of this.dragOrig) {
+      const o = this.doc.objects[d.i];
+      if (!o) continue;
+      o.x = this.snapVal(d.x + dx);
+      o.y = this.snapVal(d.y + dy);
+      this.clampToScreen(o);
+    }
     this.revision++; // перерисовать холст на каждом шаге (объект движется вместе с курсором)
     this.paint();
   };
   private onUp = (): void => {
+    if (this.marquee) {
+      const m = this.marquee;
+      const rx = Math.min(m.x1, m.x2), ry = Math.min(m.y1, m.y2);
+      const rw = Math.abs(m.x2 - m.x1), rh = Math.abs(m.y2 - m.y1);
+      if (rw > 2 || rh > 2) {
+        this.doc.objects.forEach((o, i) => {
+          const { w, h } = bbox(o);
+          const pad = o.type === 'base:line' ? 3 : 0;
+          if (o.x - pad < rx + rw && o.x + w + pad > rx && o.y - pad < ry + rh && o.y + h + pad > ry) this.sel.add(i);
+        });
+      }
+      this.marquee = null;
+      this.afterSelect();
+    }
     if (this.dragging || this.resizing) {
       this.dragging = false;
       this.resizing = null;
@@ -289,23 +379,43 @@ class ScreenEditor implements EditorInstance {
   };
 
   private selectionRect(): TemplateResult {
-    if (this.selected < 0) return svg``;
-    const o = this.doc.objects[this.selected];
-    const { w, h } = bbox(o);
-    const resizable = o.width !== undefined || o.height !== undefined;
-    const hs: Array<[string, number, number]> = [
-      ['nw', o.x, o.y], ['n', o.x + w / 2, o.y], ['ne', o.x + w, o.y],
-      ['e', o.x + w, o.y + h / 2], ['se', o.x + w, o.y + h],
-      ['s', o.x + w / 2, o.y + h], ['sw', o.x, o.y + h], ['w', o.x, o.y + h / 2],
-    ];
-    return svg`<rect x=${o.x} y=${o.y} width=${w} height=${h} fill="none" style="stroke:var(--accent)" stroke-width="1.5" pointer-events="none"></rect>
-      ${resizable ? hs.map(([id, hx, hy]) => svg`<rect data-handle=${id} x=${hx - 3.5} y=${hy - 3.5} width="7" height="7" rx="1" style=${`fill:var(--accent);stroke:var(--panel2,#1D2C3B);cursor:${cursorOf(id)}`} stroke-width="1"></rect>`) : ''}`;
+    const frames: TemplateResult[] = [];
+    for (const i of this.sel) {
+      const o = this.doc.objects[i];
+      if (!o) continue;
+      const { w, h } = bbox(o);
+      const isLine = o.type === 'base:line';
+      const x = isLine ? Math.min(o.x, o.x + w) - 2 : o.x;
+      const y = isLine ? Math.min(o.y, o.y + h) - 2 : o.y;
+      const ww = isLine ? Math.abs(w) + 4 : w;
+      const hh = isLine ? Math.abs(h) + 4 : h;
+      frames.push(svg`<rect x=${x} y=${y} width=${ww} height=${hh} fill="none" style="stroke:var(--accent)" stroke-width="1.5" pointer-events="none"></rect>`);
+    }
+    if (this.sel.size === 1 && this.primary >= 0) {
+      const o = this.doc.objects[this.primary];
+      if (o && (o.width !== undefined || o.height !== undefined) && o.type !== 'base:line') {
+        const { w, h } = bbox(o);
+        const hs: Array<[string, number, number]> = [
+          ['nw', o.x, o.y], ['n', o.x + w / 2, o.y], ['ne', o.x + w, o.y],
+          ['e', o.x + w, o.y + h / 2], ['se', o.x + w, o.y + h],
+          ['s', o.x + w / 2, o.y + h], ['sw', o.x, o.y + h], ['w', o.x, o.y + h / 2],
+        ];
+        frames.push(...hs.map(([id, hx, hy]) => svg`<rect data-handle=${id} x=${hx - 3.5} y=${hy - 3.5} width="7" height="7" rx="1" style=${`fill:var(--accent);stroke:var(--panel2,#1D2C3B);cursor:${cursorOf(id)}`} stroke-width="1"></rect>`));
+      }
+    }
+    if (this.marquee) {
+      const m = this.marquee;
+      frames.push(svg`<rect x=${Math.min(m.x1, m.x2)} y=${Math.min(m.y1, m.y2)} width=${Math.abs(m.x2 - m.x1)} height=${Math.abs(m.y2 - m.y1)} fill="rgba(22,184,166,.08)" style="stroke:var(--accent)" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"></rect>`);
+    }
+    return svg`${frames}`;
   }
 
   private view(): TemplateResult {
     return html`<div class="viz-ed">
       <div class="viz-toolbar">
-        <button class="icon" title="Удалить выбранный объект" ?disabled=${this.selected < 0} @click=${() => this.removeSelected()}>${iconTrash}</button>
+        <button class="icon" title="Удалить выбранное" ?disabled=${!this.sel.size} @click=${() => this.removeSelected()}>${iconTrash}</button>
+        <button class="icon" title="На передний план" ?disabled=${!this.sel.size} @click=${() => this.reorder('front')}>${iconFront}</button>
+        <button class="icon" title="На задний план" ?disabled=${!this.sel.size} @click=${() => this.reorder('back')}>${iconBack}</button>
         <button class="icon ${gridState.show ? 'on' : ''}" title="Показать/скрыть сетку" @click=${() => this.toggleGrid()}>${iconGrid}</button>
         <span class="viz-spacer"></span>
         <button class="icon" title="Уменьшить" @click=${() => this.zoomBy(1 / 1.25)}>${iconZoomOut}</button>
@@ -359,19 +469,48 @@ class ScreenEditor implements EditorInstance {
 
   properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
-    const o = this.selected >= 0 ? this.doc.objects[this.selected] : null;
+    const layers = { id: 'layers', title: 'Слои', render: (el: HTMLElement) => this.renderLayers(el) };
+    if (this.sel.size > 1) {
+      const n = this.sel.size;
+      return { sections: [
+        { id: 'multi', title: 'Выделение', render: (el: HTMLElement) => {
+          render(html`<div class="viz-props"><label class="viz-row"><span>Объектов выбрано</span><span>${n}</span></label></div>`, el);
+        } },
+        layers,
+      ] };
+    }
+    const p = this.primary;
+    const o = p >= 0 ? this.doc.objects[p] : null;
     if (o) {
       const secs: Array<{ id: string; title: string; render(el: HTMLElement): void }> = [
         { id: 'pos', title: 'Положение', render: (el: HTMLElement) => this.renderPos(el) },
       ];
       if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', render: (el: HTMLElement) => this.renderStyle(el) });
       if (o.type === 'base:button' && (o.events?.click ?? []).length) secs.push({ id: 'ev', title: 'Событие: клик', render: (el: HTMLElement) => this.renderEvent(el) });
+      secs.push(layers);
       return { sections: secs };
     }
     return { sections: [
       { id: 'size', title: 'Размер', render: (el: HTMLElement) => this.renderSize(el) },
       { id: 'bg', title: 'Фон', render: (el: HTMLElement) => this.renderLook(el) },
+      layers,
     ] };
+  }
+  /** Слои — список объектов в порядке отображения (сверху — передний план); порядок Z. */
+  private renderLayers(el: HTMLElement): void {
+    const items = this.listObjects().slice().reverse();
+    const has = this.sel.size > 0;
+    render(html`<div class="viz-layers">
+      <div class="viz-layers-btns">
+        <button ?disabled=${!has} @click=${() => this.reorder('front')}>На передний план</button>
+        <button ?disabled=${!has} @click=${() => this.reorder('back')}>На задний план</button>
+      </div>
+      <div class="viz-layers-list">
+        ${items.length ? items.map((o) => html`<div class="viz-layer ${this.isSelected(o.i) ? 'act' : ''}" @click=${() => this.selectOnly(o.i)}>
+          <span class="viz-layer-name">${o.name}</span><span class="viz-layer-type">${o.type}</span>
+        </div>`) : html`<div class="viz-layers-empty mute">Объектов нет</div>`}
+      </div>
+    </div>`, el);
   }
   private renderSize(el: HTMLElement): void {
     const toPx = (v: string): number => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? n : 1; };
@@ -396,7 +535,7 @@ class ScreenEditor implements EditorInstance {
     </div>`, el);
   }
   private renderPos(el: HTMLElement): void {
-    const o = this.doc.objects[this.selected];
+    const o = this.doc.objects[this.primary];
     if (!o) { render(html`<div class="viz-props mute">Объект не выбран</div>`, el); return; }
     render(html`<div class="viz-props">
       <label class="viz-row"><span>Имя</span><input .value=${o.name} @input=${(e: Event) => this.setField(o, 'name', (e.target as HTMLInputElement).value)}></label>
@@ -407,7 +546,7 @@ class ScreenEditor implements EditorInstance {
     </div>`, el);
   }
   private renderStyle(el: HTMLElement): void {
-    const o = this.doc.objects[this.selected];
+    const o = this.doc.objects[this.primary];
     if (!o) { render(html``, el); return; }
     const props = (o.props ??= {});
     const spec = typeOf(o.type)?.props ?? [];
@@ -422,7 +561,7 @@ class ScreenEditor implements EditorInstance {
     })}</div>`, el);
   }
   private renderEvent(el: HTMLElement): void {
-      const o = this.doc.objects[this.selected];
+    const o = this.doc.objects[this.primary];
       const act = o ? (o.events?.click ?? [])[0] : null;
       if (!act) { render(html``, el); return; }
       render(html`<div class="viz-props">
