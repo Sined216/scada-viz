@@ -67,13 +67,6 @@ def('base:ellipse', (o, ctx) => svg`<ellipse cx=${(o.width ?? 0) / 2} cy=${(o.he
 def('base:line', (o, ctx) => svg`<line x1="0" y1="0" x2=${o.width ?? 0} y2=${o.height ?? 0}
   stroke=${String(prop(o, 'stroke', ctx) ?? '#888')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></line>`);
 
-def('base:triangle', (o, ctx) => {
-  const w = o.width ?? 50, h = o.height ?? 44;
-  return svg`<polygon points="${w / 2},0 ${w},${h} 0,${h}"
-    fill=${String(prop(o, 'fill', ctx) ?? '#333')} stroke=${String(prop(o, 'stroke', ctx) ?? 'none')}
-    stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></polygon>`;
-});
-
 def('base:circle', (o, ctx) => {
   const w = o.width ?? 40, h = o.height ?? 40;
   return svg`<circle cx=${w / 2} cy=${h / 2} r=${Math.min(w, h) / 2}

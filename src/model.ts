@@ -56,8 +56,6 @@ export const OBJECT_TYPES: ObjectType[] = [
     props: [{ key: 'fill', label: 'Заливка', kind: 'color' }, { key: 'stroke', label: 'Контур', kind: 'color' }] },
   { type: 'base:line', label: 'Линия', defaults: () => ({ name: 'line1', type: 'base:line', x: 40, y: 40, width: 100, height: 0, props: { stroke: '#888', strokeWidth: 2 } }),
     props: [{ key: 'stroke', label: 'Цвет', kind: 'color' }] },
-  { type: 'base:triangle', label: 'Треугольник', defaults: () => ({ name: 'tri1', type: 'base:triangle', x: 40, y: 40, width: 50, height: 44, props: { fill: '#1e2a36', stroke: '#4a90d9' } }),
-    props: [{ key: 'fill', label: 'Заливка', kind: 'color' }, { key: 'stroke', label: 'Контур', kind: 'color' }] },
   { type: 'base:circle', label: 'Круг', defaults: () => ({ name: 'circ1', type: 'base:circle', x: 40, y: 40, width: 40, height: 40, props: { fill: '#808080', stroke: '#000' } }),
     props: [{ key: 'fill', label: 'Заливка', kind: 'color' }, { key: 'stroke', label: 'Контур', kind: 'color' }] },
   { type: 'base:image', label: 'Изображение', defaults: () => ({ name: 'img1', type: 'base:image', x: 40, y: 40, width: 80, height: 60, props: { src: '', stroke: '#4a5a6a' } }),

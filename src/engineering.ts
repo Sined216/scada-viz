@@ -29,10 +29,16 @@ const iconZoomIn = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><
 const iconZoomOut = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>`;
 const iconFit = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>`;
 
+function cursorOf(id: string): string {
+  if (id === 'n' || id === 's') return 'ns-resize';
+  if (id === 'e' || id === 'w') return 'ew-resize';
+  if (id === 'nw' || id === 'se') return 'nwse-resize';
+  return 'nesw-resize';
+}
+
 // Иконки объектов тулбокса (16×16, класс .ico — как требует дизайн-система)
 const TOOL_ICONS: Record<string, TemplateResult> = {
   'base:line': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5L13.5 2.5"/></svg>`,
-  'base:triangle': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5L14 13H2z"/></svg>`,
   'base:ellipse': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.5c3.3 0 6 1.6 6 3.5s-2.7 3.5-6 3.5-6-1.6-6-3.5 2.7-3.5 6-3.5z"/></svg>`,
   'base:circle': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg>`,
   'base:rect': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11z"/></svg>`,
@@ -46,7 +52,7 @@ const TOOL_ICONS: Record<string, TemplateResult> = {
 };
 // Группы тулбокса — как в TIA Portal: «Базовые объекты» и «Элементы»
 const TOOL_GROUPS: Array<{ title: string; types: string[] }> = [
-  { title: 'Базовые объекты', types: ['base:line', 'base:triangle', 'base:ellipse', 'base:circle', 'base:rect', 'base:text', 'base:image'] },
+  { title: 'Базовые объекты', types: ['base:line', 'base:ellipse', 'base:circle', 'base:rect', 'base:text', 'base:image'] },
   { title: 'Элементы', types: ['base:value', 'base:bar', 'base:gauge', 'base:button', 'faceplate:AnalogOutput'] },
 ];
 
@@ -119,6 +125,8 @@ class ScreenEditor implements EditorInstance {
   private dragging = false;
   private dragStart = { x: 0, y: 0, ox: 0, oy: 0 };
   private dragBefore = '';
+  private resizing: string | null = null;
+  private resizeStart = { x: 0, y: 0, ox: 0, oy: 0, ow: 0, oh: 0 };
   private readonly gridId: string;
   private zoom = 1;
   private fit = true;
@@ -212,6 +220,19 @@ class ScreenEditor implements EditorInstance {
     return -1;
   }
   private onDown = (e: MouseEvent): void => {
+    const handle = (e.target as SVGElement | null)?.getAttribute?.('data-handle') ?? null;
+    if (handle && this.selected >= 0) {
+      const o = this.doc.objects[this.selected];
+      const { w, h } = bbox(o);
+      const p0 = this.toSvg(e);
+      this.resizing = handle;
+      this.resizeStart = { x: p0.x, y: p0.y, ox: o.x, oy: o.y, ow: o.width ?? w, oh: o.height ?? h };
+      this.dragBefore = JSON.stringify(this.doc);
+      window.addEventListener('mousemove', this.onMove);
+      window.addEventListener('mouseup', this.onUp);
+      e.preventDefault();
+      return;
+    }
     const p = this.toSvg(e);
     const i = this.hit(p.x, p.y);
     this.pick(i);
@@ -224,6 +245,28 @@ class ScreenEditor implements EditorInstance {
     window.addEventListener('mouseup', this.onUp);
   };
   private onMove = (e: MouseEvent): void => {
+    if (this.resizing && this.selected >= 0) {
+      const o = this.doc.objects[this.selected];
+      if (o.width === undefined && o.height === undefined) return;
+      const p = this.toSvg(e);
+      const dx = p.x - this.resizeStart.x, dy = p.y - this.resizeStart.y;
+      let { ox, oy, ow, oh } = this.resizeStart;
+      if (this.resizing.includes('e')) ow += dx;
+      if (this.resizing.includes('s')) oh += dy;
+      if (this.resizing.includes('w')) { ow -= dx; ox += dx; }
+      if (this.resizing.includes('n')) { oh -= dy; oy += dy; }
+      ox = this.snapVal(ox); oy = this.snapVal(oy);
+      ow = Math.max(gridState.size, this.snapVal(ow));
+      oh = Math.max(gridState.size, this.snapVal(oh));
+      ox = Math.max(0, Math.min(ox, this.doc.width - ow));
+      oy = Math.max(0, Math.min(oy, this.doc.height - oh));
+      o.x = ox; o.y = oy;
+      if (o.width !== undefined) o.width = ow;
+      if (o.height !== undefined) o.height = oh;
+      this.revision++;
+      this.paint();
+      return;
+    }
     if (!this.dragging || this.selected < 0) return;
     const p = this.toSvg(e);
     const o = this.doc.objects[this.selected];
@@ -234,8 +277,9 @@ class ScreenEditor implements EditorInstance {
     this.paint();
   };
   private onUp = (): void => {
-    if (this.dragging) {
+    if (this.dragging || this.resizing) {
       this.dragging = false;
+      this.resizing = null;
       this.undoStack.push(this.dragBefore);
       this.redoStack = [];
       this.revision++;
@@ -246,10 +290,17 @@ class ScreenEditor implements EditorInstance {
   };
 
   private selectionRect(): TemplateResult {
-    if (this.selected < 0) return html``;
+    if (this.selected < 0) return svg``;
     const o = this.doc.objects[this.selected];
     const { w, h } = bbox(o);
-    return html`<rect x=${o.x - 3} y=${o.y - 3} width=${w + 6} height=${h + 6} fill="none" style="stroke:var(--accent)" stroke-width="2" stroke-dasharray="6 3"></rect>`;
+    const resizable = o.width !== undefined || o.height !== undefined;
+    const hs: Array<[string, number, number]> = [
+      ['nw', o.x, o.y], ['n', o.x + w / 2, o.y], ['ne', o.x + w, o.y],
+      ['e', o.x + w, o.y + h / 2], ['se', o.x + w, o.y + h],
+      ['s', o.x + w / 2, o.y + h], ['sw', o.x, o.y + h], ['w', o.x, o.y + h / 2],
+    ];
+    return svg`<rect x=${o.x} y=${o.y} width=${w} height=${h} fill="none" style="stroke:var(--accent)" stroke-width="1.5" pointer-events="none"></rect>
+      ${resizable ? hs.map(([id, hx, hy]) => svg`<rect data-handle=${id} x=${hx - 3.5} y=${hy - 3.5} width="7" height="7" rx="1" style=${`fill:var(--accent);stroke:var(--panel2,#1D2C3B);cursor:${cursorOf(id)}`} stroke-width="1"></rect>`) : ''}`;
   }
 
   private view(): TemplateResult {
@@ -267,7 +318,7 @@ class ScreenEditor implements EditorInstance {
         <div class="viz-workspace" style=${this.workspaceStyle()}>
           <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-            @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><path d="M ${gridState.size} 0 H 0 V ${gridState.size}" fill="none" style="stroke:var(--line)" stroke-width="1"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
+            @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1" style="fill:var(--mute,#A7B8C7);opacity:.55"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
         </div>
       </div>
       <div class="viz-hint">Клик — выбрать, перетащить — переместить. Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
