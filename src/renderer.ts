@@ -67,6 +67,46 @@ def('base:ellipse', (o, ctx) => svg`<ellipse cx=${(o.width ?? 0) / 2} cy=${(o.he
 def('base:line', (o, ctx) => svg`<line x1="0" y1="0" x2=${o.width ?? 0} y2=${o.height ?? 0}
   stroke=${String(prop(o, 'stroke', ctx) ?? '#888')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></line>`);
 
+def('base:triangle', (o, ctx) => {
+  const w = o.width ?? 50, h = o.height ?? 44;
+  return svg`<polygon points="${w / 2},0 ${w},${h} 0,${h}"
+    fill=${String(prop(o, 'fill', ctx) ?? '#333')} stroke=${String(prop(o, 'stroke', ctx) ?? 'none')}
+    stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></polygon>`;
+});
+
+def('base:circle', (o, ctx) => {
+  const w = o.width ?? 40, h = o.height ?? 40;
+  return svg`<circle cx=${w / 2} cy=${h / 2} r=${Math.min(w, h) / 2}
+    fill=${String(prop(o, 'fill', ctx) ?? '#333')} stroke=${String(prop(o, 'stroke', ctx) ?? 'none')}
+    stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></circle>`;
+});
+
+def('base:image', (o, ctx) => {
+  const w = o.width ?? 80, h = o.height ?? 60;
+  const src = String(o.props?.src ?? '');
+  if (src) return svg`<image x="0" y="0" width=${w} height=${h} preserveAspectRatio="xMidYMid slice" href=${src}></image>`;
+  // плейсхолдер без файла: рамка + значок изображения (небо/горы/солнце)
+  return svg`<rect x="0" y="0" width=${w} height=${h} fill="#0d151d" stroke=${String(prop(o, 'stroke', ctx) ?? '#4a5a6a')} stroke-width="1"></rect>
+    <circle cx=${w * 0.72} cy=${h * 0.3} r=${Math.min(w, h) * 0.09} fill="#c9a227"></circle>
+    <path d=${`M ${w * 0.1} ${h * 0.82} L ${w * 0.36} ${h * 0.5} L ${w * 0.55} ${h * 0.72} L ${w * 0.68} ${h * 0.58} L ${w * 0.9} ${h * 0.82} Z`} fill="#33475a"></path>`;
+});
+
+def('base:gauge', (o, ctx) => {
+  const w = o.width ?? 80, h = o.height ?? 60;
+  const v = num(ctx.get(String(o.props?.source ?? '')));
+  const min = num(o.props?.min, 0), max = num(o.props?.max, 100);
+  const frac = max === min ? 0 : Math.max(0, Math.min(1, (v - min) / (max - min)));
+  const cx = w / 2, cy = h * 0.86, r = Math.min(w / 2, h * 0.86) * 0.82;
+  const arc = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+  const ang = Math.PI + Math.PI * frac;
+  const nx = cx + r * Math.cos(ang), ny = cy + r * Math.sin(ang);
+  const len = Math.PI * r;
+  return svg`<path d=${arc} fill="none" stroke="#2a3a4a" stroke-width="4"></path>
+    <path d=${arc} fill="none" stroke=${String(prop(o, 'fill', ctx) ?? '#2E8B57')} stroke-width="4" stroke-dasharray=${`${len * frac} ${len}`}></path>
+    <line x1=${cx} y1=${cy} x2=${nx} y2=${ny} stroke="#e6e6e6" stroke-width="2"></line>
+    <circle cx=${cx} cy=${cy} r="3" fill="#e6e6e6"></circle>`;
+});
+
 def('base:value', (o, ctx) => {
   const src = String(o.props?.source ?? '');
   const q = ctx.qual(src);

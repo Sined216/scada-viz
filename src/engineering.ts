@@ -2,7 +2,7 @@
 // панель «Свойства» и команда «Добавить объект». Подключение — только через договор activate(shell).
 import { html, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
-import { OBJECT_TYPES, typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
+import { typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import './renderer.js'; // регистрация <scada-screen>
 
 const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, write: () => {} };
@@ -29,6 +29,27 @@ const iconZoomIn = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><
 const iconZoomOut = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>`;
 const iconFit = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>`;
 
+// Иконки объектов тулбокса (16×16, класс .ico — как требует дизайн-система)
+const TOOL_ICONS: Record<string, TemplateResult> = {
+  'base:line': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5L13.5 2.5"/></svg>`,
+  'base:triangle': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5L14 13H2z"/></svg>`,
+  'base:ellipse': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.5c3.3 0 6 1.6 6 3.5s-2.7 3.5-6 3.5-6-1.6-6-3.5 2.7-3.5 6-3.5z"/></svg>`,
+  'base:circle': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg>`,
+  'base:rect': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11z"/></svg>`,
+  'base:text': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13L8 3l5 10M5 9.5h6"/></svg>`,
+  'base:image': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 10l3-3 2.5 2.5 2-2 3 3"/><circle cx="10.5" cy="6" r="1"/></svg>`,
+  'base:value': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V4.5h3v7M3 8h3M8.5 11.5v-4l3 4v-4"/></svg>`,
+  'base:bar': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 10.5V7M8 10.5V5.5M11 10.5V8"/></svg>`,
+  'base:gauge': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 11.5a5.5 5.5 0 0 1 11 0M8 11.5l3-3.2"/></svg>`,
+  'base:button': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h11v6h-11z"/></svg>`,
+  'faceplate:AnalogOutput': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 6h6M5 8.5h6M5 11h3"/></svg>`,
+};
+// Группы тулбокса — как в TIA Portal: «Базовые объекты» и «Элементы»
+const TOOL_GROUPS: Array<{ title: string; types: string[] }> = [
+  { title: 'Базовые объекты', types: ['base:line', 'base:triangle', 'base:ellipse', 'base:circle', 'base:rect', 'base:text', 'base:image'] },
+  { title: 'Элементы', types: ['base:value', 'base:bar', 'base:gauge', 'base:button', 'faceplate:AnalogOutput'] },
+];
+
 function injectStyles(): void {
   if (document.getElementById('viz-editor-style')) return;
   const s = document.createElement('style');
@@ -47,9 +68,15 @@ function injectStyles(): void {
   .viz-overlay{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
   .viz-spacer{flex:1}
   .viz-zoom{color:var(--mute,#A7B8C7);font-size:12px;min-width:44px;text-align:center;line-height:28px}
-  .viz-toolbox{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
-  .viz-tool{display:block;width:100%;box-sizing:border-box;padding:6px 10px;text-align:left;background:var(--panel2,#1D2C3B);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
+  .viz-toolbox{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:10px}
+  .viz-tgroup{display:flex;flex-direction:column;gap:6px}
+  .viz-tgroup-title{color:var(--mute,#A7B8C7);font-size:12px;font-weight:600;border-bottom:1px solid var(--line,#293C4D);padding-bottom:3px}
+  .viz-tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:4px}
+  .viz-tool{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;background:var(--panel2,#1D2C3B);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer;font-size:11px}
   .viz-tool:hover{background:var(--hover,#24394A);border-color:var(--accent,#16B8A6)}
+  .viz-tool-ico{display:flex;align-items:center;justify-content:center;height:22px;color:var(--text,#E2EAF1)}
+  .viz-toolbox .viz-tool-ico svg{width:20px;height:20px}
+  .viz-tool-lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
   .viz-hint{padding:4px 8px;color:var(--mute,#A7B8C7);font-size:11px;border-top:1px solid var(--line,#293C4D)}
   .viz-gridset{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:6px 8px;border-bottom:1px solid var(--line,#293C4D);background:var(--panel2,#1D2C3B)}
   .viz-gridset-title{color:var(--text,#E2EAF1);font-weight:600;font-size:12px}
@@ -345,14 +372,19 @@ class ScreenEditor implements EditorInstance {
     })}</div>`, el);
   }
   private renderEvent(el: HTMLElement): void {
-    const o = this.doc.objects[this.selected];
-    const act = o ? (o.events?.click ?? [])[0] : null;
-    if (!act) { render(html``, el); return; }
-    render(html`<div class="viz-props">
-      <label class="viz-row"><span>Тег записи</span><input .value=${act.tag} @input=${(e: Event) => { act.tag = (e.target as HTMLInputElement).value; this.changed(); }}></label>
-      <label class="viz-row"><span>Значение</span><input .value=${String(act.value)} @input=${(e: Event) => { act.value = (e.target as HTMLInputElement).value; this.changed(); }}></label>
-    </div>`, el);
-  }
+      const o = this.doc.objects[this.selected];
+      const act = o ? (o.events?.click ?? [])[0] : null;
+      if (!act) { render(html``, el); return; }
+      render(html`<div class="viz-props">
+        <label class="viz-row"><span>Тег записи</span><input .value=${act.tag} @input=${(e: Event) => this.setEventField(act, 'tag', (e.target as HTMLInputElement).value)}></label>
+        <label class="viz-row"><span>Значение</span><input .value=${String(act.value)} @input=${(e: Event) => this.setEventField(act, 'value', (e.target as HTMLInputElement).value)}></label>
+      </div>`, el);
+    }
+    private setEventField(act: { tag: string; value: unknown }, key: 'tag' | 'value', value: unknown): void {
+      this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+      (act as Record<string, unknown>)[key] = value;
+      this.revision++; this.changed();
+    }
   private setField(o: ScreenObject, key: string, value: unknown): void {
     const apply = () => {
       (o as unknown as Record<string, unknown>)[key] = value;
@@ -448,7 +480,17 @@ export const activate: Activate = (shell: Shell): void => {
     render(el: HTMLElement, active: PanelContext): void {
       const ed = active.editor as ScreenEditor | null;
       render(html`<div class="viz-toolbox">
-        ${OBJECT_TYPES.map((t) => html`<button class="viz-tool" title=${t.label} @click=${() => ed?.addObject?.(t.type)}>${t.label}</button>`)}
+        ${TOOL_GROUPS.map((g) => html`<div class="viz-tgroup">
+          <div class="viz-tgroup-title">${g.title}</div>
+          <div class="viz-tgrid">${g.types.map((type) => {
+            const t = typeOf(type);
+            if (!t) return html``;
+            return html`<button class="viz-tool" title=${t.label} @click=${() => ed?.addObject?.(type)}>
+              <span class="viz-tool-ico">${TOOL_ICONS[type] ?? ''}</span>
+              <span class="viz-tool-lbl">${t.label}</span>
+            </button>`;
+          })}</div>
+        </div>`)}
       </div>`, el);
     },
   });
