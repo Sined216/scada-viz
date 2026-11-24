@@ -55,13 +55,18 @@ function injectStyles(): void {
   .viz-gridset-title{color:var(--text,#E2EAF1);font-weight:600;font-size:12px}
   .viz-gridset label{display:flex;align-items:center;gap:5px;color:var(--mute,#A7B8C7);font-size:12px}
   .viz-gridset input[type=number]{width:56px;padding:3px 5px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
-  .viz-props label{display:block;margin:8px 0;color:var(--mute,#A7B8C7)}
-  .viz-props input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:5px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
+  .viz-props{display:flex;flex-direction:column;gap:8px}
+  .viz-props .viz-group{border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);padding:2px 10px 8px;margin:0}
+  .viz-props .viz-group>legend{padding:0 5px;color:var(--text,#E2EAF1);font-weight:600}
+  .viz-props .viz-row{display:grid;grid-template-columns:132px 1fr;align-items:center;gap:8px;margin:7px 0;color:var(--mute,#A7B8C7)}
+  .viz-props input{width:100%;box-sizing:border-box;margin:0;padding:4px 6px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
   .viz-props input:focus{outline:none;border-color:var(--accent,#16B8A6);box-shadow:0 0 0 2px var(--accent-bg,#12363E)}
-  .viz-props input[type=color]{width:48px;height:28px;padding:0;border:0;background:none}
+  .viz-props input[type=color]{width:34px;height:24px;padding:0;border:1px solid var(--line,#293C4D);background:none;flex:none}
+  .viz-props .viz-color{display:flex;align-items:center;gap:8px}
+  .viz-props .viz-color code{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace)}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
-  .viz-row{padding:6px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);margin-bottom:4px;cursor:pointer;font-family:var(--font-mono,monospace)}
-  .viz-row:hover{background:var(--hover,#24394A)}
+  .viz-list .viz-row{padding:6px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);margin-bottom:4px;cursor:pointer;font-family:var(--font-mono,monospace)}
+  .viz-list .viz-row:hover{background:var(--hover,#24394A)}
   .viz-new{flex:1;margin-right:6px;padding:5px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px);font-family:var(--font-mono,monospace)}
   `;
   document.head.append(s);
@@ -290,10 +295,15 @@ class ScreenEditor implements EditorInstance {
       (this.doc as unknown as Record<string, unknown>)[key] = value;
       this.revision++; this.changed();
     };
+    const bg = String(this.doc.background ?? '#0e141a');
     render(html`<div class="viz-props">
-      <label>Ширина, px<input type="number" min="1" .value=${String(this.doc.width)} @input=${(e: Event) => set('width', toPx((e.target as HTMLInputElement).value))}></label>
-      <label>Высота, px<input type="number" min="1" .value=${String(this.doc.height)} @input=${(e: Event) => set('height', toPx((e.target as HTMLInputElement).value))}></label>
-      <label>Фон<input type="color" .value=${String(this.doc.background ?? '#0e141a')} @input=${(e: Event) => set('background', (e.target as HTMLInputElement).value)}></label>
+      <fieldset class="viz-group"><legend>Размер</legend>
+        <label class="viz-row"><span>Ширина, px</span><input type="number" min="1" .value=${String(this.doc.width)} @input=${(e: Event) => set('width', toPx((e.target as HTMLInputElement).value))}></label>
+        <label class="viz-row"><span>Высота, px</span><input type="number" min="1" .value=${String(this.doc.height)} @input=${(e: Event) => set('height', toPx((e.target as HTMLInputElement).value))}></label>
+      </fieldset>
+      <fieldset class="viz-group"><legend>Оформление</legend>
+        <label class="viz-row"><span>Фон</span><span class="viz-color"><input type="color" .value=${bg} @input=${(e: Event) => set('background', (e.target as HTMLInputElement).value)}><code>${bg}</code></span></label>
+      </fieldset>
     </div>`, el);
   }
   private renderProps(el: HTMLElement): void {
@@ -301,30 +311,37 @@ class ScreenEditor implements EditorInstance {
     if (!o) { render(html`<div class="viz-props mute">Объект не выбран</div>`, el); return; }
     const props = (o.props ??= {});
     const spec = typeOf(o.type)?.props ?? [];
-    const fields: TemplateResult[] = [
-      html`<label>Имя<input value=${o.name} @input=${(e: Event) => this.setField(o, 'name', (e.target as HTMLInputElement).value)}></label>`,
-      html`<label>X<input type="number" .value=${String(o.x)} @input=${(e: Event) => this.setField(o, 'x', Number((e.target as HTMLInputElement).value))}></label>`,
-      html`<label>Y<input type="number" .value=${String(o.y)} @input=${(e: Event) => this.setField(o, 'y', Number((e.target as HTMLInputElement).value))}></label>`,
+    const pos: TemplateResult[] = [
+      html`<label class="viz-row"><span>Имя</span><input .value=${o.name} @input=${(e: Event) => this.setField(o, 'name', (e.target as HTMLInputElement).value)}></label>`,
+      html`<label class="viz-row"><span>X</span><input type="number" .value=${String(o.x)} @input=${(e: Event) => this.setField(o, 'x', Number((e.target as HTMLInputElement).value))}></label>`,
+      html`<label class="viz-row"><span>Y</span><input type="number" .value=${String(o.y)} @input=${(e: Event) => this.setField(o, 'y', Number((e.target as HTMLInputElement).value))}></label>`,
     ];
-    if (o.width !== undefined) fields.push(html`<label>Ширина<input type="number" .value=${String(o.width)} @input=${(e: Event) => this.setField(o, 'width', Number((e.target as HTMLInputElement).value))}></label>`);
-    if (o.height !== undefined) fields.push(html`<label>Высота<input type="number" .value=${String(o.height)} @input=${(e: Event) => this.setField(o, 'height', Number((e.target as HTMLInputElement).value))}></label>`);
+    if (o.width !== undefined) pos.push(html`<label class="viz-row"><span>Ширина</span><input type="number" .value=${String(o.width)} @input=${(e: Event) => this.setField(o, 'width', Number((e.target as HTMLInputElement).value))}></label>`);
+    if (o.height !== undefined) pos.push(html`<label class="viz-row"><span>Высота</span><input type="number" .value=${String(o.height)} @input=${(e: Event) => this.setField(o, 'height', Number((e.target as HTMLInputElement).value))}></label>`);
+    const style: TemplateResult[] = [];
     for (const s of spec) {
       const cur = props[s.key];
-      const input = s.kind === 'color'
-        ? html`<input type="color" .value=${String(cur ?? '#808080')} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}>`
-        : s.kind === 'number'
-          ? html`<input type="number" .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, Number((e.target as HTMLInputElement).value))}>`
-          : html`<input .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}>`;
-      fields.push(html`<label>${s.label}${input}</label>`);
+      if (s.kind === 'color') {
+        const v = String(cur ?? '#808080');
+        style.push(html`<label class="viz-row"><span>${s.label}</span><span class="viz-color"><input type="color" .value=${v} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}><code>${v}</code></span></label>`);
+      } else if (s.kind === 'number') {
+        style.push(html`<label class="viz-row"><span>${s.label}</span><input type="number" .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, Number((e.target as HTMLInputElement).value))}></label>`);
+      } else {
+        style.push(html`<label class="viz-row"><span>${s.label}</span><input .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}></label>`);
+      }
     }
+    const groups: TemplateResult[] = [html`<fieldset class="viz-group"><legend>Положение</legend>${pos}</fieldset>`];
+    if (style.length) groups.push(html`<fieldset class="viz-group"><legend>Свойства</legend>${style}</fieldset>`);
     if (o.type === 'base:button') {
       const act = (o.events?.click ?? [])[0];
       if (act) {
-        fields.push(html`<label>Тег записи<input .value=${act.tag} @input=${(e: Event) => { act.tag = (e.target as HTMLInputElement).value; this.changed(); }}></label>`);
-        fields.push(html`<label>Значение<input .value=${String(act.value)} @input=${(e: Event) => { act.value = (e.target as HTMLInputElement).value; this.changed(); }}></label>`);
+        groups.push(html`<fieldset class="viz-group"><legend>Событие: клик</legend>
+          <label class="viz-row"><span>Тег записи</span><input .value=${act.tag} @input=${(e: Event) => { act.tag = (e.target as HTMLInputElement).value; this.changed(); }}></label>
+          <label class="viz-row"><span>Значение</span><input .value=${String(act.value)} @input=${(e: Event) => { act.value = (e.target as HTMLInputElement).value; this.changed(); }}></label>
+        </fieldset>`);
       }
     }
-    render(html`<div class="viz-props">${fields}</div>`, el);
+    render(html`<div class="viz-props">${groups}</div>`, el);
   }
   private setField(o: ScreenObject, key: string, value: unknown): void {
     const apply = () => {
