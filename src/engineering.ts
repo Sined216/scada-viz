@@ -5,6 +5,8 @@ import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, 
 import { typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import './renderer.js'; // регистрация <scada-screen>
 
+const MODULE_ID = 'viz';
+const SCREENS_PREFIX = `modules/${MODULE_ID}/screens/`;
 const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, write: () => {} };
 
 interface GridSettings { size: number; snap: boolean; show: boolean }
@@ -134,7 +136,7 @@ class ScreenEditor implements EditorInstance {
 
   constructor(private ctx: EditorContext, private name: string) {
     if (!/^[\w-]+$/.test(name)) throw new Error(`недопустимое имя экрана: "${name}"`);
-    this.path = `modules/viz/screens/${name}.json`;
+    this.path = `${SCREENS_PREFIX}${name}.json`;
     injectStyles();
     this.element.className = 'viz-ed';
     this.element.style.cssText = 'display:flex;flex-direction:column;min-height:0;flex:1';
@@ -318,7 +320,7 @@ class ScreenEditor implements EditorInstance {
         <div class="viz-workspace" style=${this.workspaceStyle()}>
           <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-            @mousedown=${this.onDown}>${gridState.show ? html`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1" style="fill:var(--mute,#A7B8C7);opacity:.55"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : html``}${this.selectionRect()}</svg>
+            @mousedown=${this.onDown}>${gridState.show ? svg`<defs><pattern id=${this.gridId} width=${gridState.size} height=${gridState.size} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style="fill:var(--mute,#A7B8C7);opacity:.85"/></pattern></defs><rect x="0" y="0" width="100%" height="100%" fill=${'url(#' + this.gridId + ')'} pointer-events="none"/>` : svg``}${this.selectionRect()}</svg>
         </div>
       </div>
       <div class="viz-hint">Клик — выбрать, перетащить — переместить. Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
@@ -465,10 +467,10 @@ class ScreensEditor implements EditorInstance {
   async init(): Promise<this> { await this.reload(); return this; }
 
   private async reload(): Promise<void> {
-    const files = await this.ctx.project.list('modules/viz/screens/', { draft: true });
+    const files = await this.ctx.project.list(SCREENS_PREFIX, { draft: true });
     this.names = files
-      .filter((f) => f.path.startsWith('modules/viz/screens/') && f.path.endsWith('.json'))
-      .map((f) => f.path.slice('modules/viz/screens/'.length, -'.json'.length))
+      .filter((f) => f.path.startsWith(SCREENS_PREFIX) && f.path.endsWith('.json'))
+      .map((f) => f.path.slice(SCREENS_PREFIX.length, -'.json'.length))
       .sort();
     this.paint();
   }
@@ -478,7 +480,7 @@ class ScreensEditor implements EditorInstance {
     if (!name) return;
     if (!/^[\w-]+$/.test(name)) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя экрана: "${name}"` }); return; }
     if (this.names.includes(name)) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: `экран "${name}" уже существует` }); return; }
-    const path = `modules/viz/screens/${name}.json`;
+    const path = `${SCREENS_PREFIX}${name}.json`;
     const doc: ScreenModel = { name, width: 1280, height: 720, background: '#0e141a', objects: [] };
     try {
       await this.ctx.project.write(path, JSON.stringify(doc, null, 2) + '\n', null);
