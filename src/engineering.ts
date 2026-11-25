@@ -300,18 +300,10 @@ class ScreenEditor implements EditorInstance {
       this.sel = new Set(chosen.map((o) => this.doc.objects.indexOf(o)));
     });
   }
-  /** Сделать слой активным (в него попадут новые объекты); выделенные — переносятся. */
+  /** Сделать слой активным: в него попадут новые объекты (выделение не меняется). */
   setLayer(layer: number): void {
-    const L = Math.max(0, Math.min(LAYER_COUNT - 1, layer));
-    this.curLayer = L;
-    if (!this.sel.size) { this.notifyLayers(); return; }
-    this.commit(() => {
-      const chosen = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]);
-      const rest = this.doc.objects.filter((o) => !chosen.includes(o));
-      for (const o of chosen) { o.layer = L; rest.splice(this.layerEndOf(rest, L), 0, o); }
-      this.doc.objects = rest;
-      this.sel = new Set(chosen.map((o) => this.doc.objects.indexOf(o)));
-    });
+    this.curLayer = Math.max(0, Math.min(LAYER_COUNT - 1, layer));
+    this.notifyLayers();
   }
   /** Список объектов для панели слоёв (порядок отображения). */
   listObjects(): Array<{ i: number; name: string; type: string }> {
