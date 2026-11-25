@@ -33,6 +33,9 @@ const iconFront = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><p
 const iconBack = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13.5h10M8 2.5V10.5M4.5 7L8 10.5l3.5-3.5"/></svg>`;
 const iconUp = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.5M4 7.5L8 3.5l4 4"/></svg>`;
 const iconDown = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M4 8.5l4 4 4-4"/></svg>`;
+const iconPencil = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.4l3 3-8.1 8.1H2.5v-3z"/><path d="M9.2 3.8l3 3"/></svg>`;
+const iconEye = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="1.8"/></svg>`;
+const iconEyeOff = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="1.8"/><path d="M2.6 2.6l10.8 10.8"/></svg>`;
 
 /** Число слоёв экрана: «Слой 0» … «Слой 29», как Layer_0… в TIA Portal. Слой 0 — верхний. */
 const LAYER_COUNT = 30;
@@ -111,6 +114,16 @@ function injectStyles(): void {
   .viz-lobj.dragging{opacity:.45}
   .viz-drag-ghost{position:fixed;left:0;top:0;z-index:2147483000;pointer-events:none;padding:3px 8px;border-radius:var(--r-sm,4px);font-size:12px;line-height:1.4;white-space:nowrap;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--accent,#16B8A6);box-shadow:0 6px 18px rgba(0,0,0,.45);transform:translate(14px,12px)}
   body.viz-dragging,body.viz-dragging *{cursor:grabbing!important;-webkit-user-select:none!important;user-select:none!important}
+  .viz-layer.cur{background:var(--sel,#1D3A48);box-shadow:inset 2px 0 0 var(--accent,#16B8A6)}
+  .viz-layer.off .lab{opacity:.55;text-decoration:line-through}
+  .viz-layer .mk{display:inline-flex;align-items:center;color:var(--mute,#A7B8C7)}
+  .viz-layer .mk.cur{color:var(--accent,#16B8A6)}
+  .viz-layer .mk .ico{width:11px;height:11px}
+  .viz-ctx{position:fixed;z-index:2147483000;min-width:210px;padding:4px;display:flex;flex-direction:column;gap:2px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);box-shadow:0 10px 28px rgba(0,0,0,.5)}
+  .viz-ctx-item{display:flex;align-items:center;gap:8px;padding:5px 8px;background:none;border:0;border-radius:4px;color:var(--text,#E2EAF1);font:inherit;font-size:12px;text-align:left;cursor:pointer}
+  .viz-ctx-item:hover{background:var(--hover,#24394A)}
+  .viz-ctx-item.on{color:var(--accent,#16B8A6)}
+  .viz-ctx-item .ico{width:14px;height:14px;flex:none}
   .viz-layers-list .n{padding-right:8px}
   .viz-layers-list .kind{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px;flex:none}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
@@ -168,6 +181,11 @@ class ScreenEditor implements EditorInstance {
   private dragIndex: number | null = null;
   /** Подпись, которая едет за курсором при перетаскивании. */
   private ghost: HTMLElement | null = null;
+  /** Скрытые слои: объекты не рисуются и не выделяются мышью. */
+  private hiddenLayers = new Set<number>();
+  /** Открытое контекстное меню слоя и его обработчики закрытия. */
+  private ctxMenu: HTMLElement | null = null;
+  private ctxOff: { away: (ev: PointerEvent) => void; esc: (ev: KeyboardEvent) => void } | null = null;
   get currentLayer(): number { return this.curLayer; }
   get hasSelection(): boolean { return this.sel.size > 0; }
   private zoom = 1;
@@ -334,6 +352,51 @@ class ScreenEditor implements EditorInstance {
       this.collapsed.delete(L); // показать, куда переехали объекты
     });
   }
+  /** Скрыть/показать слой: объекты слоя не рисуются и не выделяются мышью. */
+  toggleHidden(layer: number): void {
+    if (this.hiddenLayers.has(layer)) this.hiddenLayers.delete(layer);
+    else this.hiddenLayers.add(layer);
+    this.notifyLayers();
+    this.paint();
+  }
+  isLayerHidden(layer: number): boolean { return this.hiddenLayers.has(layer); }
+  /** Контекстное меню слоя (правая кнопка): выбрать редактируемый слой или скрыть его. */
+  private layerMenu(e: MouseEvent, layer: number): void {
+    e.preventDefault();
+    e.stopPropagation();
+    this.closeLayerMenu();
+    const host = document.createElement('div');
+    host.className = 'viz-ctx';
+    host.style.left = `${Math.max(4, Math.min(e.clientX, window.innerWidth - 230))}px`;
+    host.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - 100))}px`;
+    const hidden = this.hiddenLayers.has(layer);
+    render(html`
+      <button class="viz-ctx-item ${this.curLayer === layer ? 'on' : ''}" title="Новые объекты будут попадать в этот слой"
+        @click=${() => { this.setLayer(layer); this.closeLayerMenu(); }}>${iconPencil}<span>Редактировать слой ${layer}</span></button>
+      <button class="viz-ctx-item" title=${hidden ? 'Показать объекты слоя' : 'Не рисовать объекты слоя'}
+        @click=${() => { this.toggleHidden(layer); this.closeLayerMenu(); }}>${hidden ? iconEye : iconEyeOff}<span>${hidden ? 'Показать слой' : 'Скрыть слой'}</span></button>
+    `, host);
+    document.body.appendChild(host);
+    this.ctxMenu = host;
+    const away = (ev: PointerEvent): void => { if (!host.contains(ev.target as Node)) this.closeLayerMenu(); };
+    const esc = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') this.closeLayerMenu(); };
+    this.ctxOff = { away, esc };
+    setTimeout(() => { document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esc, true); }, 0);
+  }
+  private closeLayerMenu(): void {
+    if (this.ctxOff) {
+      document.removeEventListener('pointerdown', this.ctxOff.away, true);
+      document.removeEventListener('keydown', this.ctxOff.esc, true);
+      this.ctxOff = null;
+    }
+    this.ctxMenu?.remove();
+    this.ctxMenu = null;
+  }
+  /** Документ для отрисовки: без объектов скрытых слоёв (индексы выделения считаются по полному doc.objects). */
+  private visibleDoc(): ScreenModel {
+    if (!this.hiddenLayers.size) return this.doc;
+    return { ...this.doc, objects: this.doc.objects.filter((o) => !this.hiddenLayers.has(layerOf(o))) };
+  }
   /** Перетаскивание строки объекта на строку слоя (перенос между слоями). */
   private beginLayerDrag(e: PointerEvent, index: number): void {
     if (e.button !== 0) return;
@@ -427,6 +490,7 @@ class ScreenEditor implements EditorInstance {
     const tol = 5;
     for (let i = this.doc.objects.length - 1; i >= 0; i--) {
       const o = this.doc.objects[i];
+      if (this.hiddenLayers.has(layerOf(o))) continue;
       if (o.type === 'base:line') {
         if (distToSegment(x, y, o.x, o.y, o.x + (o.width ?? 0), o.y + (o.height ?? 0)) <= tol) return i;
         continue;
@@ -525,6 +589,7 @@ class ScreenEditor implements EditorInstance {
       const rw = Math.abs(m.x2 - m.x1), rh = Math.abs(m.y2 - m.y1);
       if (rw > 2 || rh > 2) {
         this.doc.objects.forEach((o, i) => {
+          if (this.hiddenLayers.has(layerOf(o))) return; // объекты скрытых слоёв не выделяются
           const { w, h } = bbox(o);
           const pad = o.type === 'base:line' ? 3 : 0;
           if (o.x - pad < rx + rw && o.x + w + pad > rx && o.y - pad < ry + rh && o.y + h + pad > ry) this.sel.add(i);
@@ -549,7 +614,7 @@ class ScreenEditor implements EditorInstance {
     const frames: TemplateResult[] = [];
     for (const i of this.sel) {
       const o = this.doc.objects[i];
-      if (!o) continue;
+      if (!o || this.hiddenLayers.has(layerOf(o))) continue;
       const { w, h } = bbox(o);
       const isLine = o.type === 'base:line';
       const x = isLine ? Math.min(o.x, o.x + w) - 2 : o.x;
@@ -560,7 +625,7 @@ class ScreenEditor implements EditorInstance {
     }
     if (this.sel.size === 1 && this.primary >= 0) {
       const o = this.doc.objects[this.primary];
-      if (o && (o.width !== undefined || o.height !== undefined) && o.type !== 'base:line') {
+      if (o && !this.hiddenLayers.has(layerOf(o)) && (o.width !== undefined || o.height !== undefined) && o.type !== 'base:line') {
         const { w, h } = bbox(o);
         const hs: Array<[string, number, number]> = [
           ['nw', o.x, o.y], ['n', o.x + w / 2, o.y], ['ne', o.x + w, o.y],
@@ -594,7 +659,7 @@ class ScreenEditor implements EditorInstance {
       </div>
       <div class="viz-canvas">
         <div class="viz-workspace" style=${this.workspaceStyle()}>
-          <scada-screen .model=${this.doc} .tags=${noopTags} .rev=${this.revision} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
+          <scada-screen .model=${this.visibleDoc()} .tags=${noopTags} .rev=${this.revision} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
             @mousedown=${this.onDown}>${this.selectionRect()}</svg>
         </div>
@@ -671,12 +736,13 @@ class ScreenEditor implements EditorInstance {
       const has = objs.length > 0;
       const open = has && !this.collapsed.has(L);
       const on = this.curLayer === L;
+      const hidden = this.hiddenLayers.has(L);
       const drop = this.dropLayer === L;
-      rows.push(html`<div class="n viz-layer ${on ? 'sel' : ''} ${drop ? 'drop-over' : ''}" data-layer=${L} style="--d:0"
-          title=${`Слой ${L}: новые объекты попадут сюда`} @click=${() => this.setLayer(L)}>
+      rows.push(html`<div class="n viz-layer ${on ? 'cur' : ''} ${drop ? 'drop-over' : ''} ${hidden ? 'off' : ''}" data-layer=${L} style="--d:0"
+          title=${`Слой ${L}: правая кнопка — редактировать слой или скрыть его`} @contextmenu=${(e: MouseEvent) => this.layerMenu(e, L)}>
         <span class="car" @click=${(e: Event) => { e.stopPropagation(); if (has) this.toggleLayer(L); }}>${has ? (open ? '▾' : '▸') : ''}</span>
         <span class="lab">Слой ${L}</span>
-        <span class="badges">${has ? html`<b>${objs.length}</b>` : nothing}</span>
+        <span class="badges">${on ? html`<i class="mk cur" title="Редактируемый слой">${iconPencil}</i>` : nothing}${hidden ? html`<i class="mk" title="Слой скрыт">${iconEyeOff}</i>` : nothing}${has ? html`<b>${objs.length}</b>` : nothing}</span>
       </div>
       ${open ? objs.map((o) => html`<div class="n viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}${this.dragIndex === o.i ? ' dragging' : ''}" data-obj=${o.i} data-layer=${L} style="--d:1"
           title="Перетащите на другой слой, чтобы перенести"
