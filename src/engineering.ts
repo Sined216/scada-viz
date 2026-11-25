@@ -1,7 +1,7 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
-// панель «Свойства» и команда «Добавить объект». Подключение — только через договор activate(shell).
+// панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
-import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
+import { SHELL_VERSION, type Activate, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
 import { typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import './renderer.js'; // регистрация <scada-screen>
 
@@ -34,9 +34,11 @@ const iconBack = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><pa
 const iconUp = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.5M4 7.5L8 3.5l4 4"/></svg>`;
 const iconDown = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M4 8.5l4 4 4-4"/></svg>`;
 
-/** Число слоёв экрана: «Слой 0» … «Слой 29», как Layer_0… в TIA Portal. Слой 0 — нижний. */
+/** Число слоёв экрана: «Слой 0» … «Слой 29», как Layer_0… в TIA Portal. Слой 0 — верхний. */
 const LAYER_COUNT = 30;
 const layerOf = (o: ScreenObject): number => Math.max(0, Math.min(LAYER_COUNT - 1, Math.round(o.layer ?? 0)));
+/** Ранг рисования: слой 0 рисуется последним (поверх всех), у слоя 29 ранг 0 — он самый нижний. */
+const layerRank = (layer: number): number => LAYER_COUNT - 1 - layer;
 
 function cursorOf(id: string): string {
   if (id === 'n' || id === 's') return 'ns-resize';
@@ -105,10 +107,6 @@ function injectStyles(): void {
   .viz-props .viz-color{display:flex;align-items:center;gap:8px}
   .viz-props .viz-color code{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace)}
   .viz-layers{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0;padding:6px;box-sizing:border-box}
-  .viz-layers-btns{display:flex;gap:4px;flex-wrap:wrap;flex:none}
-  .viz-layers-btns button{padding:0;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
-  .viz-layers-btns button:hover:not(:disabled){border-color:var(--accent,#16B8A6)}
-  .viz-layers-btns button:disabled{opacity:.4;cursor:not-allowed}
   .viz-layers-list{flex:1;min-height:0;overflow:auto;padding:0}
   .viz-layers-list .n{padding-right:8px}
   .viz-layers-list .kind{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px;flex:none}
@@ -189,10 +187,10 @@ class ScreenEditor implements EditorInstance {
     this.paint();
     return this;
   }
-  /** Стабильная сортировка объектов по слою (порядок внутри слоя сохраняется). */
+  /** Стабильная сортировка объектов: по слою (слой 0 — верхний, рисуется последним), внутри слоя порядок сохраняется. */
   private normalizeLayers(): void {
     const idx = this.doc.objects.map((o, i) => ({ o, i }));
-    idx.sort((a, b) => layerOf(a.o) - layerOf(b.o) || a.i - b.i);
+    idx.sort((a, b) => layerRank(layerOf(a.o)) - layerRank(layerOf(b.o)) || a.i - b.i);
     this.doc.objects = idx.map((x) => x.o);
   }
 
@@ -213,15 +211,17 @@ class ScreenEditor implements EditorInstance {
   }
   /** Перерисовать панель «Слои» (правая панель): она не подписана на каналы оболочки. */
   private notifyLayers(): void { window.dispatchEvent(new Event('viz-doc')); }
-  /** Индекс вставки в конец блока слоя (массив упорядочен по слоям). */
+  /** Индекс вставки в конец блока слоя (массив упорядочен по рангу слоя). */
   private layerEndOf(arr: ScreenObject[], layer: number): number {
     let at = 0;
-    for (let i = 0; i < arr.length; i++) if (layerOf(arr[i]) <= layer) at = i + 1;
+    const r = layerRank(layer);
+    for (let i = 0; i < arr.length; i++) if (layerRank(layerOf(arr[i])) <= r) at = i + 1;
     return at;
   }
   /** Индекс вставки в начало блока слоя. */
   private layerStartOf(arr: ScreenObject[], layer: number): number {
-    const i = arr.findIndex((o) => layerOf(o) >= layer);
+    const r = layerRank(layer);
+    const i = arr.findIndex((o) => layerRank(layerOf(o)) >= r);
     return i < 0 ? arr.length : i;
   }
   /** Объекты слоя (снизу вверх) с индексами в doc.objects. */
@@ -540,6 +540,10 @@ class ScreenEditor implements EditorInstance {
     return html`<div class="viz-ed">
       <div class="viz-toolbar">
         <button class="icon" title="Удалить выбранное" ?disabled=${!this.sel.size} @click=${() => this.removeSelected()}>${iconTrash}</button>
+        <button class="icon" title="На передний план слоя" ?disabled=${!this.sel.size} @click=${() => this.reorder('front')}>${iconFront}</button>
+        <button class="icon" title="Выше" ?disabled=${!this.sel.size} @click=${() => this.moveZ(1)}>${iconUp}</button>
+        <button class="icon" title="Ниже" ?disabled=${!this.sel.size} @click=${() => this.moveZ(-1)}>${iconDown}</button>
+        <button class="icon" title="На задний план слоя" ?disabled=${!this.sel.size} @click=${() => this.reorder('back')}>${iconBack}</button>
         <button class="icon ${gridState.show ? 'on' : ''}" title="Показать/скрыть сетку" @click=${() => this.toggleGrid()}>${iconGrid}</button>
         <span class="viz-spacer"></span>
         <button class="icon" title="Уменьшить" @click=${() => this.zoomBy(1 / 1.25)}>${iconZoomOut}</button>
@@ -618,10 +622,10 @@ class ScreenEditor implements EditorInstance {
       { id: 'bg', title: 'Фон', render: (el: HTMLElement) => this.renderLook(el) },
     ] };
   }
-  /** Панель «Слои» (правая панель): 30 слоёв деревом как в левом дереве, объекты внутри, кнопки Z сверху. */
+  /** Панель «Слои» (правая панель): 30 слоёв деревом как в левом дереве; «Слой 0» — верхний. */
   layersView(): TemplateResult {
     const rows: TemplateResult[] = [];
-    for (let L = LAYER_COUNT - 1; L >= 0; L--) {
+    for (let L = 0; L < LAYER_COUNT; L++) {
       const objs = this.objectsInLayer(L).slice().reverse(); // верх списка — передний план слоя
       const has = objs.length > 0;
       const open = has && !this.collapsed.has(L);
@@ -642,14 +646,7 @@ class ScreenEditor implements EditorInstance {
         <span class="kind">${o.type.replace(/^base:/, '')}</span>
       </div>`) : nothing}`);
     }
-    const hasSel = this.sel.size > 0;
     return html`<div class="viz-layers">
-      <div class="viz-layers-btns">
-        <button class="icon" title="На передний план слоя" ?disabled=${!hasSel} @click=${() => this.reorder('front')}>${iconFront}</button>
-        <button class="icon" title="Выше" ?disabled=${!hasSel} @click=${() => this.moveZ(1)}>${iconUp}</button>
-        <button class="icon" title="Ниже" ?disabled=${!hasSel} @click=${() => this.moveZ(-1)}>${iconDown}</button>
-        <button class="icon" title="На задний план слоя" ?disabled=${!hasSel} @click=${() => this.reorder('back')}>${iconBack}</button>
-      </div>
       <div class="viz-layers-list tree">${rows}</div>
     </div>`;
   }
@@ -819,10 +816,6 @@ export const activate: Activate = (shell: Shell): void => {
   if (shell.version !== SHELL_VERSION) return;
   shell.editors.register('screens', { open: (ctx: EditorContext) => new ScreensEditor(ctx).init() });
   shell.editors.register('screen', { open: (ctx: EditorContext) => new ScreenEditor(ctx, ctx.object.id).init() });
-  shell.commands.register('addObject', (c: CommandContext) => {
-    const ed = c.editor as ScreenEditor | null;
-    if (ed && typeof ed.addObject === 'function') ed.addObject();
-  });
   // Тулбокс — вкладка правой панели (рядом с «Библиотеки»); видна только при активном редакторе экрана.
   shell.panels.register('toolbox', {
     title: 'Тулбокс',

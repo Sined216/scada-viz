@@ -15,10 +15,8 @@
     ],
     "editors": [
       { "id": "screens", "title": "Экраны", "toolbar": [] },
-      { "id": "screen", "title": "Экран", "multiple": true, "toolbar": ["addObject"] }
+      { "id": "screen", "title": "Экран", "multiple": true, "toolbar": [] }
     ],
-    "commands": [
-      { "id": "addObject", "title": "Добавить объект", "icon": "plus", "when": "editor:screen", "primary": true }
-    ]
+    "commands": []
   }
 }
