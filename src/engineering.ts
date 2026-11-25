@@ -1,6 +1,6 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
 // панель «Свойства» и команда «Добавить объект». Подключение — только через договор activate(shell).
-import { html, render, svg, type TemplateResult } from 'lit';
+import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type CommandContext, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
 import { typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import './renderer.js'; // регистрация <scada-screen>
@@ -109,16 +109,9 @@ function injectStyles(): void {
   .viz-layers-btns button{padding:0;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
   .viz-layers-btns button:hover:not(:disabled){border-color:var(--accent,#16B8A6)}
   .viz-layers-btns button:disabled{opacity:.4;cursor:not-allowed}
-  .viz-layers-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px}
-  .viz-layerset{display:flex;flex-direction:column}
-  .viz-layer{display:flex;justify-content:space-between;gap:8px;padding:3px 8px;border:1px solid transparent;border-radius:var(--r-sm,4px);cursor:pointer;background:var(--panel2,#1D2C3B)}
-  .viz-layer:hover{border-color:var(--line,#293C4D)}
-  .viz-layer.act{background:var(--sel,#1E3A4E);border-color:var(--accent,#16B8A6)}
-  .viz-lobj{display:flex;justify-content:space-between;gap:8px;padding:2px 8px 2px 22px;cursor:pointer;border-radius:var(--r-sm,4px);color:var(--text,#E2EAF1)}
-  .viz-lobj:hover{background:var(--hover,#24394A)}
-  .viz-lobj.sel{background:var(--sel,#1E3A4E);box-shadow:inset 2px 0 0 var(--accent,#16B8A6)}
-  .viz-layer-name{font-size:12px}
-  .viz-layer-type{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px}
+  .viz-layers-list{flex:1;min-height:0;overflow:auto;padding:0}
+  .viz-layers-list .n{padding-right:8px}
+  .viz-layers-list .kind{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px;flex:none}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
   .viz-list .viz-row{padding:6px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);margin-bottom:4px;cursor:pointer;font-family:var(--font-mono,monospace)}
   .viz-list .viz-row:hover{background:var(--hover,#24394A)}
@@ -166,6 +159,10 @@ class ScreenEditor implements EditorInstance {
   private resizeStart = { x: 0, y: 0, ox: 0, oy: 0, ow: 0, oh: 0 };
   /** Активный слой: в него добавляются новые объекты и переносятся выделенные. */
   private curLayer = 0;
+  /** Свёрнутые слои в дереве (по умолчанию развёрнуты — как дерево слева). */
+  private collapsed = new Set<number>();
+  /** Слой под курсором при перетаскивании объекта. */
+  private dropLayer: number | null = null;
   get currentLayer(): number { return this.curLayer; }
   get hasSelection(): boolean { return this.sel.size > 0; }
   private zoom = 1;
@@ -308,6 +305,54 @@ class ScreenEditor implements EditorInstance {
   setLayer(layer: number): void {
     this.curLayer = Math.max(0, Math.min(LAYER_COUNT - 1, layer));
     this.notifyLayers();
+  }
+  /** Свернуть/развернуть слой в дереве (треугольник — только у слоёв с объектами). */
+  toggleLayer(layer: number): void {
+    if (this.collapsed.has(layer)) this.collapsed.delete(layer); else this.collapsed.add(layer);
+    this.notifyLayers();
+  }
+  /** Перенести объекты (по индексам) в указанный слой. */
+  moveToLayer(indices: number[], layer: number): void {
+    const L = Math.max(0, Math.min(LAYER_COUNT - 1, layer));
+    const objs = [...new Set(indices)].sort((a, b) => a - b)
+      .map((i) => this.doc.objects[i])
+      .filter((o): o is ScreenObject => !!o)
+      .filter((o) => layerOf(o) !== L);
+    if (!objs.length) { this.notifyLayers(); return; }
+    this.commit(() => {
+      const rest = this.doc.objects.filter((o) => !objs.includes(o));
+      for (const o of objs) { o.layer = L; rest.splice(this.layerEndOf(rest, L), 0, o); }
+      this.doc.objects = rest;
+      this.sel = new Set(objs.map((o) => this.doc.objects.indexOf(o)));
+      this.collapsed.delete(L); // показать, куда переехали объекты
+    });
+  }
+  /** Перетаскивание строки объекта на строку слоя (перенос между слоями). */
+  private beginLayerDrag(e: PointerEvent, index: number): void {
+    if (e.button !== 0) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    let moved = false;
+    const onMove = (ev: PointerEvent): void => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      moved = true;
+      document.body.style.userSelect = 'none';
+      const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const row = el?.closest('.viz-layer[data-layer]') as HTMLElement | null;
+      const next = row ? Number(row.dataset.layer) : null;
+      if (next !== this.dropLayer) { this.dropLayer = next; this.notifyLayers(); }
+    };
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.userSelect = '';
+      const target = this.dropLayer;
+      this.dropLayer = null;
+      if (moved && target !== null && Number.isFinite(target)) {
+        this.moveToLayer(this.sel.has(index) ? [...this.sel] : [index], target);
+      } else this.notifyLayers();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   }
   /** Список объектов для панели слоёв (порядок отображения). */
   listObjects(): Array<{ i: number; name: string; type: string }> {
@@ -573,32 +618,39 @@ class ScreenEditor implements EditorInstance {
       { id: 'bg', title: 'Фон', render: (el: HTMLElement) => this.renderLook(el) },
     ] };
   }
-  /** Панель «Слои» (правая панель): 30 слоёв, объекты внутри каждого, кнопки порядка Z сверху. */
+  /** Панель «Слои» (правая панель): 30 слоёв деревом как в левом дереве, объекты внутри, кнопки Z сверху. */
   layersView(): TemplateResult {
     const rows: TemplateResult[] = [];
     for (let L = LAYER_COUNT - 1; L >= 0; L--) {
       const objs = this.objectsInLayer(L).slice().reverse(); // верх списка — передний план слоя
+      const has = objs.length > 0;
+      const open = has && !this.collapsed.has(L);
       const on = this.curLayer === L;
-      rows.push(html`<div class="viz-layerset">
-        <div class="viz-layer ${on ? 'act' : ''}" title=${`Слой ${L}: новые объекты попадут сюда`} @click=${() => this.setLayer(L)}>
-          <span class="viz-layer-name">Слой ${L}</span>
-          <span class="viz-layer-type">${objs.length ? String(objs.length) : ''}</span>
-        </div>
-        ${objs.map((o) => html`<div class="viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}" @click=${(e: Event) => { e.stopPropagation(); this.selectOnly(o.i); }}>
-          <span class="viz-lobj-name">${o.name}</span>
-          <span class="viz-layer-type">${o.type.replace(/^base:/, '')}</span>
-        </div>`)}
-      </div>`);
+      const drop = this.dropLayer === L;
+      rows.push(html`<div class="n viz-layer ${on ? 'sel' : ''} ${drop ? 'drop-over' : ''}" data-layer=${L} style="--d:0"
+          title=${`Слой ${L}: новые объекты попадут сюда`} @click=${() => this.setLayer(L)}>
+        <span class="car" @click=${(e: Event) => { e.stopPropagation(); if (has) this.toggleLayer(L); }}>${has ? (open ? '▾' : '▸') : ''}</span>
+        <span class="lab">Слой ${L}</span>
+        <span class="badges">${has ? html`<b>${objs.length}</b>` : nothing}</span>
+      </div>
+      ${open ? objs.map((o) => html`<div class="n viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}" data-obj=${o.i} data-layer=${L} style="--d:1"
+          title="Перетащите на другой слой, чтобы перенести"
+          @click=${() => this.selectOnly(o.i)}
+          @pointerdown=${(e: PointerEvent) => this.beginLayerDrag(e, o.i)}>
+        <span class="car"></span>
+        <span class="lab viz-lobj-name">${o.name}</span>
+        <span class="kind">${o.type.replace(/^base:/, '')}</span>
+      </div>`) : nothing}`);
     }
-    const has = this.sel.size > 0;
+    const hasSel = this.sel.size > 0;
     return html`<div class="viz-layers">
       <div class="viz-layers-btns">
-        <button class="icon" title="На передний план слоя" ?disabled=${!has} @click=${() => this.reorder('front')}>${iconFront}</button>
-        <button class="icon" title="Выше" ?disabled=${!has} @click=${() => this.moveZ(1)}>${iconUp}</button>
-        <button class="icon" title="Ниже" ?disabled=${!has} @click=${() => this.moveZ(-1)}>${iconDown}</button>
-        <button class="icon" title="На задний план слоя" ?disabled=${!has} @click=${() => this.reorder('back')}>${iconBack}</button>
+        <button class="icon" title="На передний план слоя" ?disabled=${!hasSel} @click=${() => this.reorder('front')}>${iconFront}</button>
+        <button class="icon" title="Выше" ?disabled=${!hasSel} @click=${() => this.moveZ(1)}>${iconUp}</button>
+        <button class="icon" title="Ниже" ?disabled=${!hasSel} @click=${() => this.moveZ(-1)}>${iconDown}</button>
+        <button class="icon" title="На задний план слоя" ?disabled=${!hasSel} @click=${() => this.reorder('back')}>${iconBack}</button>
       </div>
-      <div class="viz-layers-list">${rows}</div>
+      <div class="viz-layers-list tree">${rows}</div>
     </div>`;
   }
   private renderSize(el: HTMLElement): void {
