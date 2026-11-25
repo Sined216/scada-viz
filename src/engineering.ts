@@ -274,7 +274,9 @@ class ScreenEditor implements EditorInstance {
   reorder(mode: 'front' | 'back'): void {
     if (!this.sel.size) return;
     this.commit(() => {
-      const chosen = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]);
+      const chosen = [...this.sel].sort((a, b) => a - b)
+        .map((i) => this.doc.objects[i]).filter((o): o is ScreenObject => !!o);
+      if (!chosen.length) return;
       const rest = this.doc.objects.filter((o) => !chosen.includes(o));
       for (const o of chosen) {
         const at = mode === 'front' ? this.layerEndOf(rest, layerOf(o)) : this.layerStartOf(rest, layerOf(o));
@@ -288,7 +290,9 @@ class ScreenEditor implements EditorInstance {
   moveZ(dir: -1 | 1): void {
     if (!this.sel.size) return;
     this.commit(() => {
-      const chosen = [...this.sel].sort((a, b) => (dir > 0 ? b - a : a - b)).map((i) => this.doc.objects[i]);
+      const chosen = [...this.sel].sort((a, b) => (dir > 0 ? b - a : a - b))
+        .map((i) => this.doc.objects[i]).filter((o): o is ScreenObject => !!o);
+      if (!chosen.length) return;
       for (const o of chosen) {
         const i = this.doc.objects.indexOf(o);
         const j = i + dir;
@@ -379,7 +383,9 @@ class ScreenEditor implements EditorInstance {
     this.dragging = true;
     this.dragBefore = JSON.stringify(this.doc);
     this.dragStart = { x: p.x, y: p.y };
-    this.dragOrig = [...this.sel].map((k) => ({ i: k, x: this.doc.objects[k].x, y: this.doc.objects[k].y }));
+    this.dragOrig = [...this.sel]
+      .filter((k) => !!this.doc.objects[k])
+      .map((k) => ({ i: k, x: this.doc.objects[k].x, y: this.doc.objects[k].y }));
     window.addEventListener('mousemove', this.onMove);
     window.addEventListener('mouseup', this.onUp);
   };
@@ -519,6 +525,7 @@ class ScreenEditor implements EditorInstance {
     if (!v) return;
     this.redoStack.push(JSON.stringify(this.doc));
     this.doc = JSON.parse(v) as ScreenModel;
+    this.sel.clear(); // индексы выделения относятся к прежнему массиву объектов
     this.revision++;
     this.changed();
   }
@@ -527,6 +534,7 @@ class ScreenEditor implements EditorInstance {
     if (!v) return;
     this.undoStack.push(JSON.stringify(this.doc));
     this.doc = JSON.parse(v) as ScreenModel;
+    this.sel.clear();
     this.revision++;
     this.changed();
   }
@@ -534,7 +542,7 @@ class ScreenEditor implements EditorInstance {
   restore(s: unknown): void {
     const d = (s as { doc?: ScreenModel } | null)?.doc;
     if (!d) return;
-    this.doc = d; this.revision++; this.changed();
+    this.doc = d; this.sel.clear(); this.revision++; this.changed();
   }
   revisionOf(): number { return this.revision; }
   discard(): void { void this.ctx.project.draft(this.path, null).catch(() => {}); }
