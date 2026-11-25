@@ -125,7 +125,9 @@ function injectStyles(): void {
   .viz-ctx-item.on{color:var(--accent,#16B8A6)}
   .viz-ctx-item .ico{width:14px;height:14px;flex:none}
   .viz-layers-list .n{padding-right:8px}
-  .viz-layers-list .kind{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px;flex:none}
+  .viz-lobj .tipo{display:inline-flex;align-items:center;flex:none;margin-right:6px;color:var(--mute,#A7B8C7)}
+  .viz-lobj.sel .tipo{color:var(--accent,#16B8A6)}
+  .viz-lobj .tipo .ico{width:13px;height:13px}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
   .viz-list .viz-row{padding:6px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);margin-bottom:4px;cursor:pointer;font-family:var(--font-mono,monospace)}
   .viz-list .viz-row:hover{background:var(--hover,#24394A)}
@@ -742,15 +744,15 @@ class ScreenEditor implements EditorInstance {
           title=${`Слой ${L}: правая кнопка — редактировать слой или скрыть его`} @contextmenu=${(e: MouseEvent) => this.layerMenu(e, L)}>
         <span class="car" @click=${(e: Event) => { e.stopPropagation(); if (has) this.toggleLayer(L); }}>${has ? (open ? '▾' : '▸') : ''}</span>
         <span class="lab">Слой ${L}</span>
-        <span class="badges">${on ? html`<i class="mk cur" title="Редактируемый слой">${iconPencil}</i>` : nothing}${hidden ? html`<i class="mk" title="Слой скрыт">${iconEyeOff}</i>` : nothing}${has ? html`<b>${objs.length}</b>` : nothing}</span>
+        <span class="badges">${on ? html`<i class="mk cur" title="Редактируемый слой">${iconPencil}</i>` : nothing}${hidden ? html`<i class="mk" title="Слой скрыт">${iconEyeOff}</i>` : nothing}</span>
       </div>
       ${open ? objs.map((o) => html`<div class="n viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}${this.dragIndex === o.i ? ' dragging' : ''}" data-obj=${o.i} data-layer=${L} style="--d:1"
-          title="Перетащите на другой слой, чтобы перенести"
+          title=${`${o.name} — ${o.type}. Перетащите на другой слой, чтобы перенести`}
           @click=${() => this.selectOnly(o.i)}
           @pointerdown=${(e: PointerEvent) => this.beginLayerDrag(e, o.i)}>
         <span class="car"></span>
+        <i class="tipo">${TOOL_ICONS[o.type] ?? TOOL_ICONS['base:rect']}</i>
         <span class="lab viz-lobj-name">${o.name}</span>
-        <span class="kind">${o.type.replace(/^base:/, '')}</span>
       </div>`) : nothing}`);
     }
     return html`<div class="viz-layers">
