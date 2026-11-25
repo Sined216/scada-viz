@@ -98,6 +98,7 @@ function wsTags(ws: WebSocket): WsHandle {
       subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); },
       write(path, value): Promise<WriteOutcome> {
         const id = nextId++;
+        // таймаут срабатывает, но кадр уже ушёл в сеть — семантика «at-least-once»: результат может прийти после reject
         const timer = setTimeout(() => { const w = pendingWrites.get(id); if (w) { clearTimeout(w.timer); pendingWrites.delete(id); w.reject(new Error(`write timeout (${WRITE_TIMEOUT_MS}ms)`)); } }, WRITE_TIMEOUT_MS);
         return new Promise<WriteOutcome>((resolve, reject) => {
           pendingWrites.set(id, { resolve: (v) => { clearTimeout(timer); pendingWrites.delete(id); resolve(v); }, reject: (e) => { clearTimeout(timer); pendingWrites.delete(id); reject(e); }, timer });
