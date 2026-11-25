@@ -108,6 +108,9 @@ function injectStyles(): void {
   .viz-props .viz-color code{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace)}
   .viz-layers{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0;padding:6px;box-sizing:border-box}
   .viz-layers-list{flex:1;min-height:0;overflow:auto;padding:0}
+  .viz-lobj.dragging{opacity:.45}
+  .viz-drag-ghost{position:fixed;left:0;top:0;z-index:2147483000;pointer-events:none;padding:3px 8px;border-radius:var(--r-sm,4px);font-size:12px;line-height:1.4;white-space:nowrap;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--accent,#16B8A6);box-shadow:0 6px 18px rgba(0,0,0,.45);transform:translate(14px,12px)}
+  body.viz-dragging,body.viz-dragging *{cursor:grabbing!important;-webkit-user-select:none!important;user-select:none!important}
   .viz-layers-list .n{padding-right:8px}
   .viz-layers-list .kind{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px;flex:none}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
@@ -161,6 +164,10 @@ class ScreenEditor implements EditorInstance {
   private collapsed = new Set<number>();
   /** Слой под курсором при перетаскивании объекта. */
   private dropLayer: number | null = null;
+  /** Индекс перетаскиваемого объекта (строка в дереве притухает). */
+  private dragIndex: number | null = null;
+  /** Подпись, которая едет за курсором при перетаскивании. */
+  private ghost: HTMLElement | null = null;
   get currentLayer(): number { return this.curLayer; }
   get hasSelection(): boolean { return this.sel.size > 0; }
   private zoom = 1;
@@ -332,19 +339,34 @@ class ScreenEditor implements EditorInstance {
     if (e.button !== 0) return;
     const x0 = e.clientX, y0 = e.clientY;
     let moved = false;
+    const label = this.sel.has(index) && this.sel.size > 1
+      ? `${this.sel.size} объекта`
+      : (this.doc.objects[index]?.name ?? 'объект');
     const onMove = (ev: PointerEvent): void => {
       if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
-      moved = true;
-      document.body.style.userSelect = 'none';
+      if (!moved) {
+        moved = true;
+        this.dragIndex = index;
+        document.body.classList.add('viz-dragging');
+        this.showGhost(label);
+        this.notifyLayers(); // строка объекта притухает — видно, что тащим её
+      }
+      this.moveGhost(ev.clientX, ev.clientY);
       const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
       const row = el?.closest('.viz-layer[data-layer]') as HTMLElement | null;
       const next = row ? Number(row.dataset.layer) : null;
       if (next !== this.dropLayer) { this.dropLayer = next; this.notifyLayers(); }
     };
-    const onUp = (): void => {
+    const end = (): void => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      document.body.style.userSelect = '';
+      window.removeEventListener('pointercancel', end);
+      document.body.classList.remove('viz-dragging');
+      this.hideGhost();
+      this.dragIndex = null;
+    };
+    const onUp = (): void => {
+      end();
       const target = this.dropLayer;
       this.dropLayer = null;
       if (moved && target !== null && Number.isFinite(target)) {
@@ -353,6 +375,25 @@ class ScreenEditor implements EditorInstance {
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', end);
+  }
+  /** Подпись-«призрак», которая едет за курсором при перетаскивании объекта в другой слой. */
+  private showGhost(text: string): void {
+    this.hideGhost();
+    const g = document.createElement('div');
+    g.className = 'viz-drag-ghost';
+    g.textContent = text;
+    document.body.appendChild(g);
+    this.ghost = g;
+  }
+  private moveGhost(x: number, y: number): void {
+    if (!this.ghost) return;
+    this.ghost.style.left = `${x}px`;
+    this.ghost.style.top = `${y}px`;
+  }
+  private hideGhost(): void {
+    this.ghost?.remove();
+    this.ghost = null;
   }
   /** Список объектов для панели слоёв (порядок отображения). */
   listObjects(): Array<{ i: number; name: string; type: string }> {
@@ -637,7 +678,7 @@ class ScreenEditor implements EditorInstance {
         <span class="lab">Слой ${L}</span>
         <span class="badges">${has ? html`<b>${objs.length}</b>` : nothing}</span>
       </div>
-      ${open ? objs.map((o) => html`<div class="n viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}" data-obj=${o.i} data-layer=${L} style="--d:1"
+      ${open ? objs.map((o) => html`<div class="n viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}${this.dragIndex === o.i ? ' dragging' : ''}" data-obj=${o.i} data-layer=${L} style="--d:1"
           title="Перетащите на другой слой, чтобы перенести"
           @click=${() => this.selectOnly(o.i)}
           @pointerdown=${(e: PointerEvent) => this.beginLayerDrag(e, o.i)}>
