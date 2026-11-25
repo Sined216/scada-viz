@@ -31,6 +31,12 @@ const iconZoomOut = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true">
 const iconFit = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>`;
 const iconFront = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10M8 13.5V5.5M4.5 9L8 5.5l3.5 3.5"/></svg>`;
 const iconBack = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13.5h10M8 2.5V10.5M4.5 7L8 10.5l3.5-3.5"/></svg>`;
+const iconUp = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.5M4 7.5L8 3.5l4 4"/></svg>`;
+const iconDown = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M4 8.5l4 4 4-4"/></svg>`;
+
+/** Число слоёв экрана: «Слой 0» … «Слой 29», как Layer_0… в TIA Portal. Слой 0 — нижний. */
+const LAYER_COUNT = 30;
+const layerOf = (o: ScreenObject): number => Math.max(0, Math.min(LAYER_COUNT - 1, Math.round(o.layer ?? 0)));
 
 function cursorOf(id: string): string {
   if (id === 'n' || id === 's') return 'ns-resize';
@@ -98,17 +104,21 @@ function injectStyles(): void {
   .viz-props input[type=color]{width:34px;height:24px;padding:0;border:1px solid var(--line,#293C4D);background:none;flex:none}
   .viz-props .viz-color{display:flex;align-items:center;gap:8px}
   .viz-props .viz-color code{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace)}
-  .viz-layers{display:flex;flex-direction:column;gap:6px}
-  .viz-layers-btns{display:flex;gap:6px;flex-wrap:wrap}
-  .viz-layers-btns button{padding:4px 8px;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
+  .viz-layers{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0;padding:6px;box-sizing:border-box}
+  .viz-layers-btns{display:flex;gap:4px;flex-wrap:wrap;flex:none}
+  .viz-layers-btns button{padding:0;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;background:var(--panel,#172431);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer}
   .viz-layers-btns button:hover:not(:disabled){border-color:var(--accent,#16B8A6)}
   .viz-layers-btns button:disabled{opacity:.4;cursor:not-allowed}
-  .viz-layers-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow:auto}
-  .viz-layer{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer;background:var(--panel2,#1D2C3B)}
-  .viz-layer:hover{border-color:var(--accent,#16B8A6)}
+  .viz-layers-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px}
+  .viz-layerset{display:flex;flex-direction:column}
+  .viz-layer{display:flex;justify-content:space-between;gap:8px;padding:3px 8px;border:1px solid transparent;border-radius:var(--r-sm,4px);cursor:pointer;background:var(--panel2,#1D2C3B)}
+  .viz-layer:hover{border-color:var(--line,#293C4D)}
   .viz-layer.act{background:var(--sel,#1E3A4E);border-color:var(--accent,#16B8A6)}
+  .viz-lobj{display:flex;justify-content:space-between;gap:8px;padding:2px 8px 2px 22px;cursor:pointer;border-radius:var(--r-sm,4px);color:var(--text,#E2EAF1)}
+  .viz-lobj:hover{background:var(--hover,#24394A)}
+  .viz-lobj.sel{background:var(--sel,#1E3A4E);box-shadow:inset 2px 0 0 var(--accent,#16B8A6)}
+  .viz-layer-name{font-size:12px}
   .viz-layer-type{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace);font-size:11px}
-  .viz-layers-empty{padding:8px;color:var(--mute,#A7B8C7)}
   .viz-list{flex:1;min-height:0;overflow:auto;padding:8px}
   .viz-list .viz-row{padding:6px 8px;border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);margin-bottom:4px;cursor:pointer;font-family:var(--font-mono,monospace)}
   .viz-list .viz-row:hover{background:var(--hover,#24394A)}
@@ -154,6 +164,10 @@ class ScreenEditor implements EditorInstance {
   private marquee: { x1: number; y1: number; x2: number; y2: number } | null = null;
   private resizing: string | null = null;
   private resizeStart = { x: 0, y: 0, ox: 0, oy: 0, ow: 0, oh: 0 };
+  /** Активный слой: в него добавляются новые объекты и переносятся выделенные. */
+  private curLayer = 0;
+  get currentLayer(): number { return this.curLayer; }
+  get hasSelection(): boolean { return this.sel.size > 0; }
   private zoom = 1;
   private fit = true;
   private path: string;
@@ -169,10 +183,20 @@ class ScreenEditor implements EditorInstance {
   async init(): Promise<this> {
     const f = await this.ctx.project.read(this.path);
     this.doc = f ? JSON.parse(f.content) as ScreenModel : { name: this.name, width: 1280, height: 720, background: '#0e141a', objects: [] };
+    this.doc.objects ??= [];
+    // слои: нормализуем и держим массив объектов упорядоченным по слою — порядок массива и есть z-порядок
+    this.doc.objects.forEach((o) => { o.layer = layerOf(o); });
+    this.normalizeLayers();
     this.base = f?.version ?? null;
     this.savedRevision = 0;
     this.paint();
     return this;
+  }
+  /** Стабильная сортировка объектов по слою (порядок внутри слоя сохраняется). */
+  private normalizeLayers(): void {
+    const idx = this.doc.objects.map((o, i) => ({ o, i }));
+    idx.sort((a, b) => layerOf(a.o) - layerOf(b.o) || a.i - b.i);
+    this.doc.objects = idx.map((x) => x.o);
   }
 
   private commit(mutate: () => void): void {
@@ -188,6 +212,26 @@ class ScreenEditor implements EditorInstance {
     void this.ctx.project.draft(this.path, JSON.stringify(this.doc, null, 2) + '\n');
     this.paint();
     this.ctx.propsChanged();
+    this.notifyLayers();
+  }
+  /** Перерисовать панель «Слои» (правая панель): она не подписана на каналы оболочки. */
+  private notifyLayers(): void { window.dispatchEvent(new Event('viz-doc')); }
+  /** Индекс вставки в конец блока слоя (массив упорядочен по слоям). */
+  private layerEndOf(arr: ScreenObject[], layer: number): number {
+    let at = 0;
+    for (let i = 0; i < arr.length; i++) if (layerOf(arr[i]) <= layer) at = i + 1;
+    return at;
+  }
+  /** Индекс вставки в начало блока слоя. */
+  private layerStartOf(arr: ScreenObject[], layer: number): number {
+    const i = arr.findIndex((o) => layerOf(o) >= layer);
+    return i < 0 ? arr.length : i;
+  }
+  /** Объекты слоя (снизу вверх) с индексами в doc.objects. */
+  objectsInLayer(layer: number): Array<{ i: number; name: string; type: string }> {
+    const out: Array<{ i: number; name: string; type: string }> = [];
+    this.doc.objects.forEach((o, i) => { if (layerOf(o) === layer) out.push({ i, name: o.name, type: o.type }); });
+    return out;
   }
   private pickOne(index: number): void {
     this.sel.clear();
@@ -203,6 +247,7 @@ class ScreenEditor implements EditorInstance {
     this.ctx.select(o ? `screen:${this.name}#${o.name}` : null);
     this.ctx.propsChanged();
     this.paint();
+    this.notifyLayers();
   }
 
   addObject(type?: string): void {
@@ -213,22 +258,60 @@ class ScreenEditor implements EditorInstance {
     let n = o.name; let i = 2;
     while (this.doc.objects.some((x) => x.name === n)) n = `${o.name}${i++}`;
     o.name = n;
-    this.sel = new Set([this.doc.objects.length]);
-    this.commit(() => { this.doc.objects.push(o); this.clampToScreen(o); });
+    o.layer = this.curLayer;
+    this.commit(() => {
+      const at = this.layerEndOf(this.doc.objects, this.curLayer);
+      this.doc.objects.splice(at, 0, o);
+      this.sel = new Set([at]);
+      this.clampToScreen(o);
+    });
   }
   removeSelected(): void {
     if (!this.sel.size) return;
     this.commit(() => { this.doc.objects = this.doc.objects.filter((_, i) => !this.sel.has(i)); this.sel.clear(); });
   }
-  /** Порядок отображения: выделенные — на передний/задний план (по z-порядку массива). */
+  /** Порядок отображения внутри слоя: выделенные — в начало/конец своего слоя. */
   reorder(mode: 'front' | 'back'): void {
     if (!this.sel.size) return;
-    const chosen = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]);
-    const rest = this.doc.objects.filter((_, i) => !this.sel.has(i));
-    const next = mode === 'front' ? [...rest, ...chosen] : [...chosen, ...rest];
-    this.commit(() => { this.doc.objects = next; });
-    this.sel = new Set(chosen.map((o) => next.indexOf(o)));
-    this.afterSelect();
+    this.commit(() => {
+      const chosen = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]);
+      const rest = this.doc.objects.filter((o) => !chosen.includes(o));
+      for (const o of chosen) {
+        const at = mode === 'front' ? this.layerEndOf(rest, layerOf(o)) : this.layerStartOf(rest, layerOf(o));
+        rest.splice(at, 0, o);
+      }
+      this.doc.objects = rest;
+      this.sel = new Set(chosen.map((o) => this.doc.objects.indexOf(o)));
+    });
+  }
+  /** Сдвинуть выделенные на один шаг выше/ниже в пределах слоя. */
+  moveZ(dir: -1 | 1): void {
+    if (!this.sel.size) return;
+    this.commit(() => {
+      const chosen = [...this.sel].sort((a, b) => (dir > 0 ? b - a : a - b)).map((i) => this.doc.objects[i]);
+      for (const o of chosen) {
+        const i = this.doc.objects.indexOf(o);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= this.doc.objects.length) continue;
+        if (layerOf(this.doc.objects[j]) !== layerOf(o)) continue;
+        this.doc.objects[i] = this.doc.objects[j];
+        this.doc.objects[j] = o;
+      }
+      this.sel = new Set(chosen.map((o) => this.doc.objects.indexOf(o)));
+    });
+  }
+  /** Сделать слой активным (в него попадут новые объекты); выделенные — переносятся. */
+  setLayer(layer: number): void {
+    const L = Math.max(0, Math.min(LAYER_COUNT - 1, layer));
+    this.curLayer = L;
+    if (!this.sel.size) { this.notifyLayers(); return; }
+    this.commit(() => {
+      const chosen = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]);
+      const rest = this.doc.objects.filter((o) => !chosen.includes(o));
+      for (const o of chosen) { o.layer = L; rest.splice(this.layerEndOf(rest, L), 0, o); }
+      this.doc.objects = rest;
+      this.sel = new Set(chosen.map((o) => this.doc.objects.indexOf(o)));
+    });
   }
   /** Список объектов для панели слоёв (порядок отображения). */
   listObjects(): Array<{ i: number; name: string; type: string }> {
@@ -414,8 +497,6 @@ class ScreenEditor implements EditorInstance {
     return html`<div class="viz-ed">
       <div class="viz-toolbar">
         <button class="icon" title="Удалить выбранное" ?disabled=${!this.sel.size} @click=${() => this.removeSelected()}>${iconTrash}</button>
-        <button class="icon" title="На передний план" ?disabled=${!this.sel.size} @click=${() => this.reorder('front')}>${iconFront}</button>
-        <button class="icon" title="На задний план" ?disabled=${!this.sel.size} @click=${() => this.reorder('back')}>${iconBack}</button>
         <button class="icon ${gridState.show ? 'on' : ''}" title="Показать/скрыть сетку" @click=${() => this.toggleGrid()}>${iconGrid}</button>
         <span class="viz-spacer"></span>
         <button class="icon" title="Уменьшить" @click=${() => this.zoomBy(1 / 1.25)}>${iconZoomOut}</button>
@@ -469,14 +550,12 @@ class ScreenEditor implements EditorInstance {
 
   properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
-    const layers = { id: 'layers', title: 'Слои', render: (el: HTMLElement) => this.renderLayers(el) };
     if (this.sel.size > 1) {
       const n = this.sel.size;
       return { sections: [
         { id: 'multi', title: 'Выделение', render: (el: HTMLElement) => {
           render(html`<div class="viz-props"><label class="viz-row"><span>Объектов выбрано</span><span>${n}</span></label></div>`, el);
         } },
-        layers,
       ] };
     }
     const p = this.primary;
@@ -487,30 +566,40 @@ class ScreenEditor implements EditorInstance {
       ];
       if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', render: (el: HTMLElement) => this.renderStyle(el) });
       if (o.type === 'base:button' && (o.events?.click ?? []).length) secs.push({ id: 'ev', title: 'Событие: клик', render: (el: HTMLElement) => this.renderEvent(el) });
-      secs.push(layers);
       return { sections: secs };
     }
     return { sections: [
       { id: 'size', title: 'Размер', render: (el: HTMLElement) => this.renderSize(el) },
       { id: 'bg', title: 'Фон', render: (el: HTMLElement) => this.renderLook(el) },
-      layers,
     ] };
   }
-  /** Слои — список объектов в порядке отображения (сверху — передний план); порядок Z. */
-  private renderLayers(el: HTMLElement): void {
-    const items = this.listObjects().slice().reverse();
+  /** Панель «Слои» (правая панель): 30 слоёв, объекты внутри каждого, кнопки порядка Z сверху. */
+  layersView(): TemplateResult {
+    const rows: TemplateResult[] = [];
+    for (let L = LAYER_COUNT - 1; L >= 0; L--) {
+      const objs = this.objectsInLayer(L).slice().reverse(); // верх списка — передний план слоя
+      const on = this.curLayer === L;
+      rows.push(html`<div class="viz-layerset">
+        <div class="viz-layer ${on ? 'act' : ''}" title=${`Слой ${L}: новые объекты попадут сюда`} @click=${() => this.setLayer(L)}>
+          <span class="viz-layer-name">Слой ${L}</span>
+          <span class="viz-layer-type">${objs.length ? String(objs.length) : ''}</span>
+        </div>
+        ${objs.map((o) => html`<div class="viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}" @click=${(e: Event) => { e.stopPropagation(); this.selectOnly(o.i); }}>
+          <span class="viz-lobj-name">${o.name}</span>
+          <span class="viz-layer-type">${o.type.replace(/^base:/, '')}</span>
+        </div>`)}
+      </div>`);
+    }
     const has = this.sel.size > 0;
-    render(html`<div class="viz-layers">
+    return html`<div class="viz-layers">
       <div class="viz-layers-btns">
-        <button ?disabled=${!has} @click=${() => this.reorder('front')}>На передний план</button>
-        <button ?disabled=${!has} @click=${() => this.reorder('back')}>На задний план</button>
+        <button class="icon" title="На передний план слоя" ?disabled=${!has} @click=${() => this.reorder('front')}>${iconFront}</button>
+        <button class="icon" title="Выше" ?disabled=${!has} @click=${() => this.moveZ(1)}>${iconUp}</button>
+        <button class="icon" title="Ниже" ?disabled=${!has} @click=${() => this.moveZ(-1)}>${iconDown}</button>
+        <button class="icon" title="На задний план слоя" ?disabled=${!has} @click=${() => this.reorder('back')}>${iconBack}</button>
       </div>
-      <div class="viz-layers-list">
-        ${items.length ? items.map((o) => html`<div class="viz-layer ${this.isSelected(o.i) ? 'act' : ''}" @click=${() => this.selectOnly(o.i)}>
-          <span class="viz-layer-name">${o.name}</span><span class="viz-layer-type">${o.type}</span>
-        </div>`) : html`<div class="viz-layers-empty mute">Объектов нет</div>`}
-      </div>
-    </div>`, el);
+      <div class="viz-layers-list">${rows}</div>
+    </div>`;
   }
   private renderSize(el: HTMLElement): void {
     const toPx = (v: string): number => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? n : 1; };
@@ -654,6 +743,26 @@ class ScreensEditor implements EditorInstance {
   dispose(): void {}
 }
 
+/**
+ * Элемент панели «Слои». Живёт в правой панели оболочки, которая не подписана на каналы редактора,
+ * поэтому сам подписывается на событие `viz-doc` и перерисовывается; при переключении вкладки
+ * элемент удаляется и подписка снимается.
+ */
+class VizLayersPanel extends HTMLElement {
+  private ed: ScreenEditor | null = null;
+  private readonly onDoc = (): void => this.paintPanel();
+  connectedCallback(): void {
+    if (!this.style.height) this.style.cssText = 'display:flex;flex-direction:column;height:100%;min-height:0';
+    window.addEventListener('viz-doc', this.onDoc);
+    this.paintPanel();
+  }
+  disconnectedCallback(): void { window.removeEventListener('viz-doc', this.onDoc); }
+  set editor(ed: ScreenEditor | null) { this.ed = ed; this.paintPanel(); }
+  get editor(): ScreenEditor | null { return this.ed; }
+  private paintPanel(): void { if (this.ed) render(this.ed.layersView(), this); }
+}
+if (!customElements.get('viz-layers-panel')) customElements.define('viz-layers-panel', VizLayersPanel);
+
 export const activate: Activate = (shell: Shell): void => {
   if (shell.version !== SHELL_VERSION) return;
   shell.editors.register('screens', { open: (ctx: EditorContext) => new ScreensEditor(ctx).init() });
@@ -681,6 +790,16 @@ export const activate: Activate = (shell: Shell): void => {
           })}</div>
         </div>`)}
       </div>`, el);
+    },
+  });
+  // Слои — вкладка правой панели: 30 слоёв с объектами, кнопки порядка Z сверху.
+  shell.panels.register('layers', {
+    title: 'Слои',
+    when: 'editor:screen',
+    render(el: HTMLElement, active: PanelContext): void {
+      const ed = active.editor as ScreenEditor | null;
+      if (!ed || typeof ed.layersView !== 'function') { render(html`<div class="viz-hint">Откройте экран</div>`, el); return; }
+      render(html`<viz-layers-panel .editor=${ed}></viz-layers-panel>`, el);
     },
   });
   // Узел «Экраны» раскрывается как «Типы»/«Теги»: каждый экран — команда, открывающая редактор.

@@ -16,6 +16,8 @@ export interface ScreenObject {
   width?: number;
   height?: number;
   rotate?: number;
+  /** Слой (0 — нижний). Объекты слоя рисуются выше объектов предыдущих слоёв. */
+  layer?: number;
   props?: Record<string, unknown>;
   dynamics?: Record<string, Dynamics>;
   events?: { click?: Action[] };
