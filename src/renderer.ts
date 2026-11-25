@@ -10,7 +10,7 @@ interface Ctx {
   tags: TagSource;
   get(path: string): unknown;
   qual(path: string): number;
-  write(path: string, value: unknown): void;
+  write(path: string, value: unknown): Promise<void>;
 }
 
 function makeCtx(tags: TagSource, base: string): Ctx {
@@ -19,7 +19,7 @@ function makeCtx(tags: TagSource, base: string): Ctx {
     tags,
     get(path) { return tags.get(path.startsWith('.') ? base + path : path)?.v; },
     qual(path) { return tags.get(path.startsWith('.') ? base + path : path)?.q ?? 4; },
-    write(path, value) { tags.write(path.startsWith('.') ? base + path : path, value); },
+    write(path, value): Promise<void> { const p = tags.write(path.startsWith('.') ? base + path : path, value); return Promise.resolve(p).then(() => undefined); },
   };
 }
 
@@ -121,7 +121,7 @@ def('base:button', (o, ctx) => {
   const w = o.width ?? 100, h = o.height ?? 30;
   const onClick = (): void => {
     for (const ev of (o.events?.click ?? []) as Action[]) {
-      if (ev.action === 'setTag') ctx.write(ev.tag, ev.value);
+      if (ev.action === 'setTag') { void ctx.write(ev.tag, ev.value).catch((e) => { console.error('viz: write failed', ev.tag, e); }); }
     }
   };
   return svg`<g @click=${onClick} style="cursor:pointer">

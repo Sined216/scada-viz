@@ -37,7 +37,7 @@ export interface TagValue { v: unknown; q: number; t: number }
 export interface TagSource {
   get(path: string): TagValue | undefined;
   subscribe(cb: (path: string) => void): () => void;
-  write(path: string, value: unknown): void;
+  write(path: string, value: unknown): void | Promise<unknown>;
 }
 
 export interface PropSpec { key: string; label: string; kind: 'text' | 'number' | 'color' }
