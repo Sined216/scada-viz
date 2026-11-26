@@ -11,15 +11,17 @@ interface Ctx {
   get(path: string): unknown;
   qual(path: string): number;
   write(path: string, value: unknown): Promise<void>;
+  onWriteError?: (tag: string, e: Error) => void;
 }
 
-function makeCtx(tags: TagSource, base: string): Ctx {
+function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void): Ctx {
   return {
     base,
     tags,
     get(path) { return tags.get(path.startsWith('.') ? base + path : path)?.v; },
     qual(path) { return tags.get(path.startsWith('.') ? base + path : path)?.q ?? 4; },
     write(path, value): Promise<void> { const p = tags.write(path.startsWith('.') ? base + path : path, value); return Promise.resolve(p).then(() => undefined); },
+    onWriteError,
   };
 }
 
@@ -121,7 +123,7 @@ def('base:button', (o, ctx) => {
   const w = o.width ?? 100, h = o.height ?? 30;
   const onClick = (): void => {
     for (const ev of (o.events?.click ?? []) as Action[]) {
-      if (ev.action === 'setTag') { void ctx.write(ev.tag, ev.value).catch((e) => { console.error('viz: write failed', ev.tag, e); }); }
+      if (ev.action === 'setTag') { void ctx.write(ev.tag, ev.value).catch((e) => { ctx.onWriteError?.(ev.tag, e); }); }
     }
   };
   return svg`<g @click=${onClick} style="cursor:pointer">
@@ -153,7 +155,7 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
   if (o.type.startsWith('faceplate:')) {
     const fp = faceplates.get(o.type.slice('faceplate:'.length));
     if (!fp) return svg``;
-    const childCtx = makeCtx(ctx.tags, String(o.props?.tag ?? ''));
+    const childCtx = makeCtx(ctx.tags, String(o.props?.tag ?? ''), ctx.onWriteError);
     return svg`<g transform=${`translate(${o.x} ${o.y})`}>${fp.children.map((c) => renderObject(c, childCtx))}</g>`;
   }
   const fn = objects.get(o.type);
@@ -193,6 +195,7 @@ export class ScadaScreen extends LitElement {
   declare tags?: TagSource;
   declare rev?: number;
   declare grid?: number;
+  declare onWriteError?: (tag: string, e: Error) => void;
   declare tick: number;
   private unsub?: () => void;
   private readonly gridPat = 'vz' + Math.random().toString(36).slice(2, 8);
@@ -226,7 +229,7 @@ export class ScadaScreen extends LitElement {
       preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
       ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style="fill:var(--mute,#A7B8C7);opacity:.5"/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
-      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, o.props?.tag ? String(o.props.tag) : '')))}
+      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, o.props?.tag ? String(o.props.tag) : '', this.onWriteError)))}
     </svg>`;
   }
 }
@@ -234,9 +237,10 @@ export class ScadaScreen extends LitElement {
 if (!customElements.get('scada-screen')) customElements.define('scada-screen', ScadaScreen);
 
 /** Подключить экран к контейнеру. Возвращает отмену (снимает подписку и убирает элемент). */
-export function mountScreen(container: HTMLElement, model: ScreenModel, tags: TagSource): { dispose(): void } {
+export function mountScreen(container: HTMLElement, model: ScreenModel, tags: TagSource, onWriteError?: (tag: string, e: Error) => void): { dispose(): void } {
   const el = document.createElement('scada-screen') as ScadaScreen;
   el.model = model;
+  el.onWriteError = onWriteError;
   el.tags = tags;
   container.append(el);
   return { dispose: () => { el.remove(); } };

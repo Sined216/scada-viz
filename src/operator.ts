@@ -180,7 +180,7 @@ async function openScreen(name: string): Promise<void> {
   }
   const paths = collectTagPaths(model);
   await wsHandle.subscribePaths(paths);
-  current = mountScreen(el('canvas'), model, wsHandle.tags);
+  current = mountScreen(el('canvas'), model, wsHandle.tags, (tag, e) => { el('err').textContent = `Запись тега ${tag} не выполнена: ${e?.message ?? e}`; });
   el('screenTitle').textContent = `${model.name} (${model.width}×${model.height})`;
 }
 
