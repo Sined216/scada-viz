@@ -1,7 +1,7 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
-import { SHELL_VERSION, type Activate, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode } from '@scada/ui-sdk';
+import { SHELL_VERSION, type Activate, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
 import { typeOf, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import './renderer.js'; // регистрация <scada-screen>
 
@@ -864,7 +864,7 @@ class ScreensEditor implements EditorInstance {
     if (!/^[\w-]+$/.test(name)) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя экрана: "${name}"` }); return; }
     if (this.names.includes(name)) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: `экран "${name}" уже существует` }); return; }
     const path = `${SCREENS_PREFIX}${name}.json`;
-    const doc: ScreenModel = { name, width: 1280, height: 720, background: '#0e141a', objects: [] };
+    const doc: ScreenModel = emptyScreen(name);
     try {
       await this.ctx.project.write(path, JSON.stringify(doc, null, 2) + '\n', null);
       await this.reload();
@@ -899,6 +899,16 @@ class ScreensEditor implements EditorInstance {
 
   save(): Promise<void> { return Promise.resolve(); }
   dispose(): void {}
+}
+
+/** Свободное имя экрана по умолчанию: screen1, screen2, … */
+function nextScreenName(names: string[]): string {
+  for (let i = 1; ; i++) if (!names.includes(`screen${i}`)) return `screen${i}`;
+}
+
+/** Шаблон пустого экрана (как в редакторе списка экранов). */
+function emptyScreen(name: string): ScreenModel {
+  return { name, width: 1280, height: 720, background: '#0e141a', objects: [] };
 }
 
 /**
@@ -957,6 +967,7 @@ export const activate: Activate = (shell: Shell): void => {
     },
   });
   // Узел «Экраны» раскрывается как «Типы»/«Теги»: каждый экран — команда, открывающая редактор.
+  // Правая кнопка по узлу → «Создать экран»: имя спрашивается диалогом оболочки, экран сразу открывается.
   shell.tree.provide('screens', {
     children: async (): Promise<TreeNode[]> => {
       try {
@@ -971,6 +982,35 @@ export const activate: Activate = (shell: Shell): void => {
           })
           .sort((a, b) => a.title.localeCompare(b.title));
       } catch { return []; }
+    },
+    menu: (): TreeMenuAction[] => {
+      const api = shell.project, open = shell.open, ask = shell.dialog;
+      if (!api || !open) return [];
+      return [{
+        id: 'createScreen',
+        label: 'Создать экран…',
+        run: async (): Promise<void> => {
+          try {
+            const files = await api.list(SCREENS_PREFIX, { draft: true });
+            const names = files
+              .filter((f) => f.path.startsWith(SCREENS_PREFIX) && f.path.endsWith('.json'))
+              .map((f) => f.path.slice(SCREENS_PREFIX.length, -'.json'.length));
+            const r = await ask?.({
+              title: 'Новый экран',
+              fields: [{ id: 'name', label: 'Имя экрана', value: nextScreenName(names) }],
+              buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }],
+            });
+            if (!r || r.button !== 'ok') return;
+            const name = (r.values.name ?? '').trim();
+            if (!/^[\w-]+$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя экрана: "${name}"` }); return; }
+            if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `экран "${name}" уже существует` }); return; }
+            await api.write(`${SCREENS_PREFIX}${name}.json`, JSON.stringify(emptyScreen(name), null, 2) + '\n', null);
+            open({ kind: 'viz:screen', id: name });
+          } catch (e: any) {
+            shell.messages.post({ level: 'error', source: 'Визуализация', text: e?.message ?? String(e) });
+          }
+        },
+      }];
     },
   });
 };
