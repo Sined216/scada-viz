@@ -983,34 +983,64 @@ export const activate: Activate = (shell: Shell): void => {
           .sort((a, b) => a.title.localeCompare(b.title));
       } catch { return []; }
     },
-    menu: (): TreeMenuAction[] => {
-      const api = shell.project, open = shell.open, ask = shell.dialog;
-      if (!api || !open) return [];
-      return [{
-        id: 'createScreen',
-        label: 'Создать экран…',
-        run: async (): Promise<void> => {
-          try {
-            const files = await api.list(SCREENS_PREFIX, { draft: true });
-            const names = files
-              .filter((f) => f.path.startsWith(SCREENS_PREFIX) && f.path.endsWith('.json'))
-              .map((f) => f.path.slice(SCREENS_PREFIX.length, -'.json'.length));
-            const r = await ask?.({
-              title: 'Новый экран',
-              fields: [{ id: 'name', label: 'Имя экрана', value: nextScreenName(names) }],
-              buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }],
-            });
-            if (!r || r.button !== 'ok') return;
-            const name = (r.values.name ?? '').trim();
-            if (!/^[\w-]+$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя экрана: "${name}"` }); return; }
-            if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `экран "${name}" уже существует` }); return; }
-            await api.write(`${SCREENS_PREFIX}${name}.json`, JSON.stringify(emptyScreen(name), null, 2) + '\n', null);
-            open({ kind: 'viz:screen', id: name });
-          } catch (e: any) {
-            shell.messages.post({ level: 'error', source: 'Визуализация', text: e?.message ?? String(e) });
-          }
-        },
-      }];
+    menu: (nodeId: string): TreeMenuAction[] => {
+      const api = shell.project, open = shell.open, ask = shell.dialog, close = shell.close;
+      if (!api) return [];
+      const fail = (e: unknown): void => shell.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) });
+      // Узел модуля: создать экран.
+      if (nodeId.endsWith(':screens') || nodeId === 'screens') {
+        if (!open) return [];
+        return [{
+          id: 'createScreen',
+          label: 'Создать экран…',
+          run: async (): Promise<void> => {
+            try {
+              const files = await api.list(SCREENS_PREFIX, { draft: true });
+              const names = files
+                .filter((f) => f.path.startsWith(SCREENS_PREFIX) && f.path.endsWith('.json'))
+                .map((f) => f.path.slice(SCREENS_PREFIX.length, -'.json'.length));
+              const r = await ask?.({
+                title: 'Новый экран',
+                fields: [{ id: 'name', label: 'Имя экрана', value: nextScreenName(names) }],
+                buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }],
+              });
+              if (!r || r.button !== 'ok') return;
+              const name = (r.values.name ?? '').trim();
+              if (!/^[\w-]+$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя экрана: "${name}"` }); return; }
+              if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `экран "${name}" уже существует` }); return; }
+              await api.write(`${SCREENS_PREFIX}${name}.json`, JSON.stringify(emptyScreen(name), null, 2) + '\n', null);
+              open({ kind: 'viz:screen', id: name });
+            } catch (e) { fail(e); }
+          },
+        }];
+      }
+      // Экран в дереве: удалить вместе с файлом (с подтверждением).
+      const m = /^screen:(.+)$/.exec(nodeId);
+      if (m) {
+        const name = m[1];
+        return [{
+          id: 'deleteScreen',
+          label: 'Удалить экран…',
+          run: async (): Promise<void> => {
+            try {
+              const r = await ask?.({
+                title: 'Удалить экран',
+                text: `Экран "${name}" и его файл будут удалены.`,
+                buttons: [{ id: 'ok', label: 'Удалить', primary: true }, { id: 'cancel', label: 'Отмена' }],
+              });
+              if (!r || r.button !== 'ok') return;
+              close?.({ kind: 'viz:screen', id: name }); // вкладку закрываем до удаления файла
+              const path = `${SCREENS_PREFIX}${name}.json`;
+              await api.draft(path, null).catch(() => {});
+              const f = await api.read(path);
+              if (!f) { shell.messages.post({ level: 'warning', source: 'Визуализация', text: `экран "${name}" уже удалён` }); return; }
+              await api.remove(path, f.version);
+              shell.messages.post({ level: 'info', source: 'Визуализация', text: `экран "${name}" удалён` });
+            } catch (e) { fail(e); }
+          },
+        }];
+      }
+      return [];
     },
   });
 };
