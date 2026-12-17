@@ -1,7 +1,9 @@
 // Операторский хост runtime: вход → список экранов → показ с живыми значениями по WebSocket ядра (/ws).
 // Это клиентская часть модуля viz, раздаётся ядром из /modules/viz/<ver>/client/operator.html.
-import { mountScreen, collectTagPaths } from './renderer.js';
-import type { ScreenModel, TagSource, TagValue } from './model.js';
+import { mountScreen, collectTagPaths, collectFaceplatePaths } from './renderer.js';
+import { setCatalogFromSection } from './faceplates.js';
+import { validateSection } from './validate.js';
+import type { InstanceBindings, ScreenModel, TagSource, TagValue } from './model.js';
 
 interface WsHandle { tags: TagSource; subscribePaths(paths: string[]): Promise<void>; close(): void }
 
@@ -164,11 +166,41 @@ async function login(): Promise<void> {
 }
 
 let current: { dispose(): void } | undefined;
+let control: { dispose(): void } | undefined;
 let wsHandle: WsHandle | undefined;
+
+/** Открыть окно управления с привязками внутренних переменных экземпляра. */
+async function openControl(typeName: string, bindings: InstanceBindings): Promise<void> {
+  if (!wsHandle) return;
+  control?.dispose();
+  el('err').textContent = '';
+  try { await wsHandle.subscribePaths(collectFaceplatePaths(typeName, 'control', bindings)); }
+  catch (e) { el('err').textContent = `не удалось подписаться на теги окна управления: ${e instanceof Error ? e.message : String(e)}`; }
+  const overlay = el('fpOverlay');
+  overlay.hidden = false;
+  el('fpTitle').textContent = `Управление: ${typeName}`;
+  const host = el('fpControl');
+  host.innerHTML = '';
+  control = mountScreen(host, { name: 'faceplate', width: 320, height: 220, objects: [] }, wsHandle.tags, {
+    faceplate: { name: typeName, kind: 'control', bindings },
+    onWriteError: (t, e) => { el('err').textContent = `Запись тега ${t} не выполнена: ${e?.message ?? e}`; },
+  });
+}
+function closeControl(): void { control?.dispose(); control = undefined; el('fpOverlay').hidden = true; }
+(window as any).closeFaceplateControl = closeControl;
 
 async function openScreen(name: string): Promise<void> {
   el('err').textContent = '';
+  closeControl();
   const section = await api('/api/sections/viz');
+  setCatalogFromSection(section);
+  let tagTypes: Record<string, string> = {};
+  try { tagTypes = Object.fromEntries(((await api('/api/tags?limit=5000')).items ?? []).map((t: any) => [t.name, t.dataType])); } catch { /* без списка тегов проверяем только наличие типа */ }
+  const problems = validateSection(section, (t) => tagTypes[t] ?? tagTypes[t.split('.')[0]]);
+  if (problems.length) {
+    el('err').textContent = `Проект содержит ошибки faceplate: ${problems.slice(0, 3).map((p) => p.message).join('; ')}`;
+    return;
+  }
   const key = Object.keys(section).find((k) => k === `screens/${name}.json`) ?? `screens/${name}.json`;
   const model = section[key] as ScreenModel;
   if (!model) throw new Error(`экран ${name} не найден`);
@@ -180,7 +212,10 @@ async function openScreen(name: string): Promise<void> {
   }
   const paths = collectTagPaths(model);
   await wsHandle.subscribePaths(paths);
-  current = mountScreen(el('canvas'), model, wsHandle.tags, (tag, e) => { el('err').textContent = `Запись тега ${tag} не выполнена: ${e?.message ?? e}`; });
+  current = mountScreen(el('canvas'), model, wsHandle.tags, {
+    onWriteError: (tag, e) => { el('err').textContent = `Запись тега ${tag} не выполнена: ${e?.message ?? e}`; },
+    onFaceplateClick: (typeName, bindings) => { void openControl(typeName, bindings).catch((e) => { el('err').textContent = e instanceof Error ? e.message : String(e); }); },
+  });
   el('screenTitle').textContent = `${model.name} (${model.width}×${model.height})`;
 }
 

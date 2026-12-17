@@ -3,24 +3,31 @@
 // Источник тегов — общий интерфейс TagSource: в runtime это WebSocket ядра, в редакторе — имитация.
 import { LitElement, svg, type TemplateResult } from 'lit';
 import { evalBindingExpression } from './expr.js';
-import type { Action, Dynamics, ScreenModel, ScreenObject, TagSource } from './model.js';
+import { faceplateWindow, getFaceplate } from './faceplates.js';
+import type { Action, Dynamics, FaceplateType, InstanceBindings, ScreenModel, ScreenObject, TagSource } from './model.js';
 
 interface Ctx {
   base: string;
   tags: TagSource;
+  vars?: Record<string, unknown>;
+  bindings?: InstanceBindings;
   get(path: string): unknown;
   qual(path: string): number;
   write(path: string, value: unknown): Promise<void>;
   onWriteError?: (tag: string, e: Error) => void;
+  onFaceplateClick?: (typeName: string, bindings: InstanceBindings) => void;
 }
 
-function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void): Ctx {
+export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void, vars?: Record<string, unknown>, bindings?: InstanceBindings, onFaceplateClick?: (typeName: string, b: InstanceBindings) => void): Ctx {
   return {
     base,
     tags,
-    get(path) { return tags.get(path.startsWith('.') ? base + path : path)?.v; },
-    qual(path) { return tags.get(path.startsWith('.') ? base + path : path)?.q ?? 4; },
-    write(path, value): Promise<void> { const p = tags.write(path.startsWith('.') ? base + path : path, value); return Promise.resolve(p).then(() => undefined); },
+    vars,
+    bindings,
+    onFaceplateClick,
+    get(path) { const v = path.startsWith('.') ? path.slice(1) : path; if (vars && v in vars) return vars[v]; return tags.get(path.startsWith('.') ? base + path : path)?.v; },
+    qual(path) { const v = path.startsWith('.') ? path.slice(1) : path; if (vars && v in vars) return 0; return tags.get(path.startsWith('.') ? base + path : path)?.q ?? 4; },
+    write(path, value): Promise<void> { const v = path.startsWith('.') ? path.slice(1) : path; const target = bindings?.[v] ?? (path.startsWith('.') ? base + path : path); const p = tags.write(target, value); return Promise.resolve(p).then(() => undefined); },
     onWriteError,
   };
 }
@@ -36,15 +43,13 @@ export function fmt(v: unknown, format?: string): string {
 // Свойство объекта с динамикой: tag | ranges | expression (scada-decisions.md §6.1).
 function prop(o: ScreenObject, name: string, ctx: Ctx): unknown {
   const d: Dynamics | undefined = o.dynamics?.[name];
-  if (!d) return o.props?.[name];
-  if (d.kind === 'tag') return ctx.get(d.source);
-  if (d.kind === 'ranges') {
-    const v = ctx.get(d.source);
-    for (const r of d.ranges ?? []) if (v === r.value) return r.set;
-    return d.default ?? o.props?.[name];
-  }
-  if (d.kind === 'expression') return evalBindingExpression(d.source, (p) => ctx.get(p));
-  return o.props?.[name];
+  const raw = !d ? o.props?.[name]
+    : d.kind === 'tag' ? ctx.get(d.source)
+    : d.kind === 'expression' ? evalBindingExpression(d.source, (p) => ctx.get(p))
+    : (() => { const v = ctx.get(d.source); for (const r of d.ranges ?? []) if (v === r.value) return r.set; return d.default ?? o.props?.[name]; })();
+  const bound = o.bindings?.[name] ?? o.bindings?.[`props.${name}`] ?? o.bindings?.[`dynamics.${name}.source`];
+  if (bound) return ctx.vars?.[bound];
+  return raw;
 }
 
 const num = (v: unknown, d = 0): number => (typeof v === 'number' ? v : d);
@@ -132,31 +137,34 @@ def('base:button', (o, ctx) => {
   </g>`;
 });
 
-// ---- faceplate-виды (§6.2): вид устроен как экран, теги относительные (.rValue, .iMode) ----
-interface FaceplateDef { children: ScreenObject[] }
-const faceplates = new Map<string, FaceplateDef>();
+// ---- faceplate v2: окно с внутренними переменными и привязками экземпляра ----
+function resolveVars(type: FaceplateType, bindings: InstanceBindings, tags: TagSource): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const v of type.variables ?? []) {
+    const tag = bindings[v.name];
+    out[v.name] = tag ? tags.get(tag)?.v : v.default;
+  }
+  return out;
+}
 
-faceplates.set('AnalogOutput', {
-  children: [
-    { name: 'bg', type: 'base:rect', x: 0, y: 0, width: 240, height: 150, props: { fill: '#14202b', stroke: '#3a4a5a' } },
-    { name: 'title', type: 'base:text', x: 12, y: 22, props: { text: 'Аналоговый выход', fill: '#8fb3d9', size: 13 } },
-    { name: 'val', type: 'base:value', x: 12, y: 52, props: { source: '.rValue', format: '%.1f', unit: ' %', size: 24 } },
-    { name: 'bar', type: 'base:bar', x: 12, y: 68, width: 216, height: 14, props: { source: '.rValue', min: 0, max: 100 } },
-    { name: 'mode', type: 'base:ellipse', x: 12, y: 96, width: 14, height: 14, props: { fill: '#808080' },
-      dynamics: { fill: { kind: 'ranges', source: '.iMode', ranges: [{ value: 1, set: '#2E8B57' }, { value: 2, set: '#c9a227' }] } } },
-    { name: 'modetxt', type: 'base:text', x: 32, y: 101, props: { text: 'iMode (1=авто, 2=ручн.)', fill: '#8fa3b5', size: 12 } },
-    { name: 'btnAuto', type: 'base:button', x: 12, y: 122, width: 96, height: 22, props: { text: 'Авто (1)', fill: '#1d3a2a' },
-      events: { click: [{ action: 'setTag', tag: '.iMode', value: 1 }] } },
-  ],
-});
+function faceplateDiagnostic(text: string, o: ScreenObject): TemplateResult {
+  return svg`<g transform=${`translate(${o.x} ${o.y})`}>
+    <rect x="0" y="0" width="240" height="60" fill="#2a1418" stroke="#a33"></rect>
+    <text x="10" y="24" fill="#f88" font-size="13">${text}</text></g>`;
+}
 
 function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
   if (prop(o, 'visible', ctx) === false) return svg``;
   if (o.type.startsWith('faceplate:')) {
-    const fp = faceplates.get(o.type.slice('faceplate:'.length));
-    if (!fp) return svg``;
-    const childCtx = makeCtx(ctx.tags, String(o.props?.tag ?? ''), ctx.onWriteError);
-    return svg`<g transform=${`translate(${o.x} ${o.y})`}>${fp.children.map((c) => renderObject(c, childCtx))}</g>`;
+    const name = o.type.slice('faceplate:'.length);
+    const type = getFaceplate(name);
+    if (!type) return faceplateDiagnostic(`Тип faceplate «${name}» не найден`, o);
+    const bindings = (o.bindings ?? {}) as InstanceBindings;
+    const win = faceplateWindow(name, 'icon');
+    if (!win) return faceplateDiagnostic(`У типа «${name}» нет окна`, o);
+    const childCtx = makeCtx(ctx.tags, '', ctx.onWriteError, resolveVars(type, bindings, ctx.tags), bindings, ctx.onFaceplateClick);
+    return svg`<g transform=${`translate(${o.x} ${o.y})`} style=${ctx.onFaceplateClick ? 'cursor:pointer' : ''}
+      @click=${() => ctx.onFaceplateClick?.(name, bindings)}>${win.objects.map((c) => renderObject(c, childCtx))}</g>`;
   }
   const fn = objects.get(o.type);
   if (!fn) return svg``;
@@ -165,37 +173,56 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
   return svg`<g transform=${`translate(${o.x} ${o.y})${rot ? ` rotate(${rot} ${cx} ${cy})` : ''}`}>${fn(o, ctx)}</g>`;
 }
 
-/** Все абсолютные пути тегов, на которые ссылается экран (для подписки одним сообщением, §2.5). */
+/** Все абсолютные пути тегов, на которые ссылается набор объектов. */
+function addTagPath(out: Set<string>, path: string, base: string): void {
+  if (!path) return;
+  const abs = path.startsWith('.') ? base + path : path;
+  if (abs && abs !== '.' && !abs.endsWith('.')) out.add(abs);
+}
+function walkTagObjects(objects: ScreenObject[], base: string, out: Set<string>): void {
+  for (const o of objects) {
+    for (const d of Object.values(o.dynamics ?? {})) addTagPath(out, d.source, base);
+    const src = o.props?.source;
+    if (typeof src === 'string') addTagPath(out, src, base);
+    for (const ev of o.events?.click ?? []) addTagPath(out, ev.tag, base);
+  }
+}
+/** Пути, нужные одному окну faceplate (окно управления). */
+export function collectFaceplatePaths(name: string, kind: string, bindings: InstanceBindings): string[] {
+  const out = new Set<string>();
+  const win = faceplateWindow(name, kind);
+  if (win) walkTagObjects(win.objects, '', out);
+  for (const v of Object.values(bindings)) out.add(v);
+  return [...out].filter((p) => !p.startsWith('.'));
+}
+/** все абсолютные пути, на которые ссылается экран, включая экземпляры faceplate. */
 export function collectTagPaths(model: ScreenModel): string[] {
   const out = new Set<string>();
-  const add = (path: string, base: string): void => {
-    if (!path) return;
-    const abs = path.startsWith('.') ? base + path : path;
-    if (abs && abs !== '.' && !abs.endsWith('.')) out.add(abs);
-  };
   const walk = (objs: ScreenObject[], base: string): void => {
+    walkTagObjects(objs, base, out);
     for (const o of objs) {
-      for (const d of Object.values(o.dynamics ?? {})) add(d.source, base);
-      const src = o.props?.source;
-      if (typeof src === 'string') add(src, base);
-      for (const ev of o.events?.click ?? []) add(ev.tag, base);
-      if (o.type.startsWith('faceplate:')) {
-        const fp = faceplates.get(o.type.slice('faceplate:'.length));
-        if (fp) walk(fp.children, String(o.props?.tag ?? ''));
-      }
+      if (!o.type.startsWith('faceplate:')) continue;
+      const name = o.type.slice('faceplate:'.length);
+      const type = getFaceplate(name);
+      const bindings = (o.bindings ?? {}) as InstanceBindings;
+      for (const tag of Object.values(bindings)) out.add(tag);
+      for (const win of type?.windows ?? []) walk(win.objects, '');
     }
   };
   walk(model.objects, '');
-  return [...out];
+  return [...out].filter((p) => !p.startsWith('.'));
 }
 
 export class ScadaScreen extends LitElement {
-  static override properties = { model: { type: Object }, tags: { type: Object }, rev: { type: Number }, tick: { state: true }, grid: { type: Number } };
+  static override properties = { model: { type: Object }, tags: { type: Object }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, faceplate: { type: Object } };
   declare model?: ScreenModel;
   declare tags?: TagSource;
   declare rev?: number;
   declare grid?: number;
   declare onWriteError?: (tag: string, e: Error) => void;
+  declare onFaceplateClick?: (typeName: string, bindings: InstanceBindings) => void;
+  /** Показ отдельного вида faceplate (окно управления) вместо целого экрана. */
+  declare faceplate?: { name: string; kind: string; bindings: InstanceBindings };
   declare tick: number;
   private unsub?: () => void;
   private readonly gridPat = 'vz' + Math.random().toString(36).slice(2, 8);
@@ -224,23 +251,45 @@ export class ScadaScreen extends LitElement {
   override render(): TemplateResult {
     const m = this.model;
     if (!m || !this.tags) return svg``;
+    if (this.faceplate) {
+      const type = getFaceplate(this.faceplate.name);
+      const view = type && faceplateWindow(this.faceplate.name, this.faceplate.kind);
+      if (!type || !view) {
+        return svg`<svg viewBox="0 0 320 80" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+          <rect x="0" y="0" width="320" height="80" fill="#2a1418" stroke="#a33"></rect>
+          <text x="10" y="30" fill="#f88" font-size="13">Вид faceplate недоступен</text></svg>`;
+      }
+      const ctx = makeCtx(this.tags, '', this.onWriteError, resolveVars(type, this.faceplate.bindings, this.tags), this.faceplate.bindings, this.onFaceplateClick);
+      return svg`<svg viewBox=${`0 0 ${view.width} ${view.height}`} width="100%" height="100%"
+        preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+        ${view.objects.map((o) => renderObject(o, ctx))}</svg>`;
+    }
     const g = this.grid ?? 0;
     return svg`<svg viewBox="0 0 ${m.width} ${m.height}" width="100%" height="100%"
       preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
       ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style="fill:var(--mute,#A7B8C7);opacity:.5"/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
-      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, o.props?.tag ? String(o.props.tag) : '', this.onWriteError)))}
+      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, undefined, undefined, this.onFaceplateClick)))}
     </svg>`;
   }
 }
 
 if (!customElements.get('scada-screen')) customElements.define('scada-screen', ScadaScreen);
 
-/** Подключить экран к контейнеру. Возвращает отмену (снимает подписку и убирает элемент). */
-export function mountScreen(container: HTMLElement, model: ScreenModel, tags: TagSource, onWriteError?: (tag: string, e: Error) => void): { dispose(): void } {
+export interface MountOptions {
+  onWriteError?: (tag: string, e: Error) => void;
+  onFaceplateClick?: (typeName: string, bindings: InstanceBindings) => void;
+  faceplate?: { name: string; kind: string; bindings: InstanceBindings };
+}
+
+/** Подключить экран (или отдельный вид faceplate) к контейнеру. Возвращает отмену. */
+export function mountScreen(container: HTMLElement, model: ScreenModel, tags: TagSource, options: MountOptions | ((tag: string, e: Error) => void) = {}): { dispose(): void } {
+  const opts: MountOptions = typeof options === 'function' ? { onWriteError: options } : options;
   const el = document.createElement('scada-screen') as ScadaScreen;
   el.model = model;
-  el.onWriteError = onWriteError;
+  el.faceplate = opts.faceplate;
+  el.onWriteError = opts.onWriteError;
+  el.onFaceplateClick = opts.onFaceplateClick;
   el.tags = tags;
   container.append(el);
   return { dispose: () => { el.remove(); } };

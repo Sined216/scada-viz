@@ -2,21 +2,94 @@
   "id": "viz",
   "name": "Визуализация",
   "version": "0.1.0",
-  "target": ["runtime", "engineering"],
+  "target": [
+    "runtime",
+    "engineering"
+  ],
   "coreApi": "^1.0",
-  "roles": ["client"],
-  "provides": ["screen-format@1"],
+  "roles": [
+    "client"
+  ],
+  "provides": [
+    "screen-format@1"
+  ],
   "requires": [],
   "rights": [],
   "engineering": {
     "entry": "client/engineering.js",
+    "locales": "client/locales",
     "nodes": [
-      { "id": "screens", "title": "Экраны", "icon": "screen", "iconPath": "M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6", "kind": "container", "order": 100, "editor": "screens" }
+      {
+        "id": "screens",
+        "title": "Экраны",
+        "icon": "screen",
+        "iconPath": "M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6",
+        "kind": "container",
+        "order": 100,
+        "editor": "screens"
+      }
     ],
     "editors": [
-      { "id": "screens", "title": "Экраны", "toolbar": [] },
-      { "id": "screen", "title": "Экран", "multiple": true, "toolbar": [] }
+      {
+        "id": "screens",
+        "title": "Экраны",
+        "toolbar": [
+          "faceplate.list"
+        ]
+      },
+      {
+        "id": "screen",
+        "title": "Экран",
+        "multiple": true,
+        "toolbar": [
+          "faceplate.list"
+        ]
+      },
+      {
+        "id": "faceplates",
+        "title": "Faceplate",
+        "toolbar": [
+          "faceplate.create"
+        ]
+      },
+      {
+        "id": "faceplate",
+        "title": "Тип faceplate",
+        "multiple": true,
+        "toolbar": [
+          "faceplate.toLibrary"
+        ],
+        "acceptsLibraryKinds": [
+          "faceplate"
+        ]
+      }
     ],
-    "commands": []
+    "commands": [
+      {
+        "id": "faceplate.create",
+        "title": "Создать тип faceplate…",
+        "when": "editor:faceplates",
+        "menu": "Правка"
+      },
+      {
+        "id": "faceplate.toLibrary",
+        "title": "В библиотеку",
+        "when": "editor:faceplate",
+        "menu": "Библиотека"
+      },
+      {
+        "id": "faceplate.list",
+        "title": "Faceplate…",
+        "icon": "faceplate",
+        "menu": "Библиотека"
+      }
+    ],
+    "libraryKinds": [
+      {
+        "id": "faceplate",
+        "title": "Шаблон faceplate",
+        "icon": "faceplate"
+      }
+    ]
   }
 }

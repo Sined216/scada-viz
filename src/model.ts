@@ -21,6 +21,8 @@ export interface ScreenObject {
   props?: Record<string, unknown>;
   dynamics?: Record<string, Dynamics>;
   events?: { click?: Action[] };
+  /** Привязки свойств к внутренним переменным faceplate. */
+  bindings?: PropertyBindings;
 }
 export interface ScreenModel {
   name: string;
@@ -29,6 +31,40 @@ export interface ScreenModel {
   background?: string;
   objects: ScreenObject[];
 }
+
+/** Привязка свойства объекта к внутренней переменной: путь свойства → имя переменной. */
+export type PropertyBindings = Record<string, string>;
+/** Внутренняя переменная faceplate; тип — из системы типов SCADA проекта. */
+export interface InternalVariable {
+  name: string;
+  dataType: string;
+  default?: unknown;
+  comment?: string;
+}
+/** Окно faceplate: холст с общим набором внутренних переменных. */
+export interface FaceplateWindow {
+  id: string;
+  title: string;
+  kind: string;
+  width: number;
+  height: number;
+  objects: ScreenObject[];
+}
+/** Тип faceplate v2: окно с внутренними переменными; живёт в библиотеке проекта. */
+export interface FaceplateType {
+  name: string;
+  formatVersion: 2;
+  version: number;
+  variables: InternalVariable[];
+  windows: FaceplateWindow[];
+  origin?: { library: string; item: string; version: number };
+  /** Устаревшие поля формата v1 — только для миграции. */
+  interface?: { dataType: string; params: Array<{ key: string; label: string; default?: unknown }> };
+  views?: Array<FaceplateWindow>;
+}
+/** Карта привязок экземпляра: имя внутренней переменной → путь тега ПЛК. */
+export type InstanceBindings = Record<string, string>;
+export type InstanceState = 'ok' | 'missingType' | 'missingTag' | 'needsTag';
 
 /** Значение тега: v — значение, q — качество (0 хорошее, 2 нет связи, 4 нет данных), t — время. */
 export interface TagValue { v: unknown; q: number; t: number }
@@ -70,8 +106,10 @@ export const OBJECT_TYPES: ObjectType[] = [
     props: [{ key: 'source', label: 'Тег', kind: 'text' }, { key: 'min', label: 'Мин', kind: 'number' }, { key: 'max', label: 'Макс', kind: 'number' }] },
   { type: 'base:button', label: 'Кнопка', defaults: () => ({ name: 'btn1', type: 'base:button', x: 40, y: 40, width: 110, height: 30, props: { text: 'Кнопка', fill: '#2b3a4a' }, events: { click: [{ action: 'setTag', tag: '', value: 1 }] } }),
     props: [{ key: 'text', label: 'Текст', kind: 'text' }, { key: 'fill', label: 'Цвет', kind: 'color' }] },
-  { type: 'faceplate:AnalogOutput', label: 'Faceplate АО', defaults: () => ({ name: 'ao1', type: 'faceplate:AnalogOutput', x: 40, y: 40, props: { tag: '' } }),
-    props: [{ key: 'tag', label: 'Тег (UDT)', kind: 'text' }] },
 ];
+/** Дополнительные типы объектов, которые регистрирует каталог faceplate. */
+let extraObjectTypes: ObjectType[] = [];
+export function setExtraObjectTypes(types: ObjectType[]): void { extraObjectTypes = types; }
 
-export const typeOf = (type: string): ObjectType | undefined => OBJECT_TYPES.find((t) => t.type === type);
+export const typeOf = (type: string): ObjectType | undefined =>
+  [...OBJECT_TYPES, ...extraObjectTypes].find((t) => t.type === type);

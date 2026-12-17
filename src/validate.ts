@@ -1,0 +1,171 @@
+// Валидация faceplate v2: переменные, привязки свойств и тегов экземпляра.
+// Ядро грузит раздел modules/viz без знания формата — проверка живёт в модуле.
+import type { FaceplateType, InstanceState, InternalVariable, ScreenModel, ScreenObject } from './model.js';
+
+export interface ValidationIssue { path: string; message: string; level: 'error' | 'warning' }
+
+const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** V-01…V-10: проверка документа типа по data-model.md. */
+export function validateFaceplate(value: unknown, path = 'faceplate'): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const d = value as Partial<FaceplateType> | null;
+  if (!d || typeof d !== 'object') return [{ path, message: 'документ типа пуст или не является объектом', level: 'error' }];
+  if (!d.name || !NAME.test(d.name)) issues.push({ path, message: `недопустимое имя типа «${String(d.name)}»`, level: 'error' });
+  const m = /\/([^/]+)\.json$/.exec(path);
+  if (m && d.name && m[1] !== d.name) {
+    issues.push({ path, message: `имя типа «${d.name}» не совпадает с файлом «${m[1]}.json»`, level: 'error' });
+  }
+  if (!Number.isInteger(d.version) || (d.version ?? 0) < 1) issues.push({ path, message: 'version должен быть целым числом ≥ 1', level: 'error' });
+  if (Number(d.formatVersion) === 1) {
+    issues.push({ path, message: 'документ формата v1 требует миграции в библиотеку проекта', level: 'warning' });
+    return issues;
+  }
+  if (d.formatVersion !== 2) issues.push({ path, message: `неизвестная версия формата faceplate: ${String(d.formatVersion)}`, level: 'error' });
+  const vars = d.variables ?? [];
+  if (vars.length < 1 || vars.length > 50) issues.push({ path, message: 'количество внутренних переменных должно быть от 1 до 50', level: 'error' });
+  const names = new Set<string>();
+  for (const v of vars) {
+    if (!v.name || names.has(v.name)) issues.push({ path, message: `пустое или повторное имя переменной «${String(v.name)}»`, level: 'error' });
+    names.add(v.name);
+    if (typeof v.dataType !== 'string' || !v.dataType.trim()) issues.push({ path, message: `переменная «${v.name}»: не задан тип SCADA`, level: 'error' });
+  }
+  const windows = d.windows ?? [];
+  if (windows.length < 1 || windows.length > 5) issues.push({ path, message: 'количество окон должно быть от 1 до 5', level: 'error' });
+  const ids = new Set<string>();
+  for (const w of windows) {
+    const wp = `${path}:${String(w.id)}`;
+    if (!w.id || ids.has(w.id)) issues.push({ path: wp, message: `пустой или повторный id окна «${String(w.id)}»`, level: 'error' });
+    ids.add(w.id);
+    if (!(w.width >= 1) || !(w.height >= 1)) issues.push({ path: wp, message: 'размеры окна должны быть ≥ 1', level: 'error' });
+    const objNames = new Set<string>();
+    for (const o of w.objects ?? []) {
+      if (!o.name || objNames.has(o.name)) issues.push({ path: wp, message: `пустое или повторное имя объекта «${o.name}»`, level: 'error' });
+      objNames.add(o.name);
+      for (const variable of Object.values(o.bindings ?? {})) {
+        if (!names.has(variable)) issues.push({ path: wp, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
+      }
+      const src = o.props?.source;
+      if (typeof src === 'string' && src.trim() && !src.startsWith('.') && !names.has(src)) {
+        issues.push({ path: wp, message: `объект «${o.name}»: абсолютный источник «${src}»`, level: 'error' });
+      }
+      for (const ev of o.events?.click ?? []) {
+        if (ev.tag && !ev.tag.startsWith('.') && !names.has(ev.tag)) {
+          issues.push({ path: wp, message: `объект «${o.name}»: абсолютная запись «${ev.tag}»`, level: 'error' });
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+/** V-06: состояние экземпляра вычисляется, а не пишется в файл экрана. */
+export function instanceState(
+  instance: ScreenObject,
+  types: Map<string, FaceplateType>,
+  tagDataType?: (tag: string) => string | undefined,
+): InstanceState {
+  const name = instance.type.startsWith('faceplate:') ? instance.type.slice('faceplate:'.length) : '';
+  const type = types.get(name);
+  if (!type) return 'missingType';
+  const bindings = instance.bindings ?? {};
+  const entries = Object.entries(bindings);
+  if (!entries.length) return 'ok';
+  if (tagDataType) {
+    for (const [variable, tag] of entries) {
+      const decl = (type.variables ?? []).find((v) => v.name === variable);
+      if (!decl) return 'needsTag';
+      const actual = tagDataType(tag);
+      if (!actual) continue;
+      // Неструктурированный UDT: dbTag.rValue → тип базового тега UDT и имя поля совпадает с переменной.
+      if (actual === decl.dataType) continue;
+      if (tag.includes('.') && tag.split('.').pop() === variable && /^udt/i.test(actual)) continue;
+      return 'needsTag';
+    }
+  }
+  return 'ok';
+}
+
+/** V-08: проверка раздела viz перед загрузкой. */
+export function validateSection(
+  section: Record<string, unknown>,
+  tagDataType?: (tag: string) => string | undefined,
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const types = new Map<string, FaceplateType>();
+  for (const [path, value] of Object.entries(section)) {
+    if (!path.startsWith('faceplates/') || !path.endsWith('.json')) continue;
+    const item = value as FaceplateType;
+    for (const i of validateFaceplate(item, path)) if (i.level === 'error') issues.push(i);
+    if (item?.name && NAME.test(item.name)) types.set(item.name, item);
+  }
+  for (const [path, value] of Object.entries(section)) {
+    if (!path.startsWith('screens/') || !path.endsWith('.json')) continue;
+    const screen = value as ScreenModel;
+    for (const o of screen?.objects ?? []) {
+      if (!o.type.startsWith('faceplate:')) continue;
+      const state = instanceState(o, types, tagDataType);
+      if (state === 'needsTag') {
+        const type = types.get(o.type.slice('faceplate:'.length));
+        const bad = Object.entries(o.bindings ?? {}).find(([variable, tag]) => {
+          const decl = type?.variables?.find((v) => v.name === variable);
+          const actual = tagDataType?.(tag);
+          return !!decl && !!actual && actual !== decl.dataType && !(tag.includes('.') && /^udt/i.test(actual));
+        });
+        issues.push({ path, message: `${path}: экземпляр «${o.name}»: несовместимая привязка переменной «${bad?.[0] ?? ''}» к тегу «${bad?.[1] ?? ''}» — требуется переназначение тега`, level: 'error' });
+      }
+      if (state === 'missingType') issues.push({ path, message: `${path}: экземпляр «${o.name}»: тип не найден`, level: 'error' });
+    }
+  }
+  return issues;
+}
+
+/** Переименование переменной: переносит привязки и значения свойств на новое имя. */
+export function renameBindings(obj: { bindings?: Record<string, string> }, oldName: string, newName: string): boolean {
+  if (oldName === newName) return false;
+  const bindings = (obj.bindings ??= {});
+  let changed = false;
+  if (bindings[oldName] !== undefined) {
+    bindings[newName] = bindings[oldName];
+    delete bindings[oldName];
+    changed = true;
+  }
+  for (const [key, value] of Object.entries(bindings)) {
+    if (value === oldName) { bindings[key] = newName; changed = true; }
+  }
+  return changed;
+}
+
+/**
+ * Миграция старого экземпляра faceplate v1: `props.tag` (один тег интерфейса)
+ * переносится в карту `bindings` первой переменной типа. Остальные props сохраняются.
+ */
+export function migrateInstanceBindings(
+  instance: ScreenObject,
+  type: FaceplateType,
+): ScreenObject {
+  const props = { ...(instance.props ?? {}) } as Record<string, unknown>;
+  const legacyTag = typeof props.tag === 'string' && props.tag ? props.tag : '';
+  if (!legacyTag || !type.variables?.length) return instance;
+  const first = type.variables[0].name;
+  const bindings = { ...(instance.bindings ?? {}) };
+  if (bindings[first] === undefined) bindings[first] = legacyTag;
+  delete props.tag;
+  return { ...instance, props, bindings };
+}
+
+/** Миграция документа 003: параметры → внутренние переменные, виды → окна. */
+export function migrateLegacyType(value: unknown): FaceplateType | null {
+  const d = value as any;
+  if (!d || d.formatVersion !== 1 || !Array.isArray(d.views)) return null;
+  const variables: InternalVariable[] = (d.interface?.params ?? []).map((p: any) => ({
+    name: p.key, dataType: 'String', default: p.default, comment: p.label,
+  }));
+  if (!variables.length) variables.push({ name: 'value', dataType: 'String' });
+  return {
+    name: String(d.name), formatVersion: 2, version: Number(d.version) || 1,
+    variables,
+    windows: d.views.map((v: any) => ({ id: String(v.id), title: String(v.title), kind: String(v.kind),
+      width: Number(v.width) || 240, height: Number(v.height) || 150, objects: v.objects ?? [] })),
+  };
+}
