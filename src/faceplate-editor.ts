@@ -40,8 +40,8 @@ export class FaceplatesEditor implements EditorInstance {
     const mirror = JSON.stringify(doc, null, 2) + '\n';
     const content = JSON.stringify(wrapFaceplate(doc), null, 2) + '\n';
     try {
-      await this.ctx.project.write(`${LIBRARY_PREFIX}${name}.json`, content, null);
-      await this.ctx.project.write(`${FACEPLATES_PREFIX}${name}.json`, mirror, null);
+      await this.ctx.project.draft(`${LIBRARY_PREFIX}${name}.json`, content);
+      await this.ctx.project.draft(`${FACEPLATES_PREFIX}${name}.json`, mirror);
       await this.reload();
       this.ctx.open({ kind: 'viz:faceplate', id: name });
     } catch (e) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); }

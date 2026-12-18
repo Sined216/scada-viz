@@ -20,7 +20,7 @@ async function loadFaceplateCatalog(ctx: EditorContext): Promise<void> {
     const types = [];
     for (const f of files) {
       if (!f.path.startsWith(LIBRARY_PREFIX) || !f.path.endsWith('.json')) continue;
-      const file = await ctx.project.read(f.path);
+      const file = await ctx.project.read(f.path, { draft: true });
       if (!file) continue;
       // в библиотеке может лежать элемент library-item или старый сырой документ типа
       const doc = unwrapFaceplate(JSON.parse(file.content));
@@ -252,7 +252,14 @@ class ScreenEditor implements EditorInstance {
     await loadFaceplateCatalog(this.ctx);
     this.tagTypes = await loadTagTypes(this.ctx);
     const f = await this.ctx.project.read(this.path);
-    this.doc = f ? JSON.parse(f.content) as ScreenModel : { name: this.name, width: 1280, height: 720, background: '#0e141a', objects: [] };
+    let content: string | null = f ? f.content : null;
+    // экран может быть только в рабочей версии (черновике): только что создан, но ещё не записан «Сохранить»
+    let dirty = false;
+    try {
+      const d = await this.ctx.project.read(this.path, { draft: true });
+      if (d && d.content !== content) { content = d.content; dirty = true; }
+    } catch { /* черновик нечитаем — остаётся рабочая папка */ }
+    this.doc = content ? JSON.parse(content) as ScreenModel : { name: this.name, width: 1280, height: 720, background: '#0e141a', objects: [] };
     this.doc.objects ??= [];
     // FR-014: миграция старых экземпляров faceplate v1 (props.tag → bindings)
     this.doc.objects = this.doc.objects.map((o) => {
@@ -265,7 +272,9 @@ class ScreenEditor implements EditorInstance {
     this.normalizeLayers();
     window.addEventListener('viz-faceplate-saved', this.onFaceplateSaved);
     this.base = f?.version ?? null;
+    this.revision = dirty ? 1 : 0;
     this.savedRevision = 0;
+    this.ctx.setDirty(dirty);
     this.paint();
     return this;
   }
@@ -976,15 +985,23 @@ class FaceplateEditor extends ScreenEditor {
     await loadFaceplateCatalog(this.ctx);
     this.scadaTypes = await loadScadaTypes((p) => this.ctx.project.list(p));
     const f = await this.ctx.project.read(this.typePath);
-    const raw = f ? this.parseType(f.content) : emptyType(this.name);
+    let content: string | null = f ? f.content : null;
+    let dirty = false;
+    try {
+      const d = await this.ctx.project.read(this.typePath, { draft: true });
+      if (d && d.content !== content) { content = d.content; dirty = true; }
+    } catch { /* черновик нечитаем — остаётся рабочая папка */ }
+    const raw = content ? this.parseType(content) : emptyType(this.name);
     this.typeDoc = raw;
     this.typeDoc.variables ??= [];
     this.typeDoc.windows ??= [];
     if (!this.typeDoc.windows.length) this.typeDoc.windows.push(emptyWindow(1));
     this.base = f?.version ?? null;
+    this.revision = dirty ? 1 : 0;
     window.addEventListener('viz-faceplate-saved', this.onFaceplateSaved);
     this.applyWindow();
     this.lastTypeJson = JSON.stringify(this.typeDoc);
+    this.ctx.setDirty(dirty);
     upsertCatalog([this.typeDoc]);
     this.paint();
     return this;
@@ -1082,6 +1099,7 @@ class FaceplateEditor extends ScreenEditor {
     this.savedRevision = this.revision;
     this.ctx.setDirty(false);
     void this.ctx.project.draft(this.typePath, null);
+    void this.ctx.project.draft(this.mirrorPath, null);
     upsertCatalog([this.typeDoc]);
     window.dispatchEvent(new CustomEvent('viz-faceplate-saved', { detail: { name: this.name, version: this.typeDoc.version } }));
   }
@@ -1230,7 +1248,7 @@ class ScreensEditor implements EditorInstance {
     const path = `${SCREENS_PREFIX}${name}.json`;
     const doc: ScreenModel = emptyScreen(name);
     try {
-      await this.ctx.project.write(path, JSON.stringify(doc, null, 2) + '\n', null);
+      await this.ctx.project.draft(path, JSON.stringify(doc, null, 2) + '\n');
       await this.reload();
       this.ctx.open({ kind: 'viz:screen', id: name });
     } catch (e: any) {
@@ -1375,8 +1393,8 @@ export const activate: Activate = (shell: Shell): void => {
     try {
       const mirror = JSON.stringify(doc, null, 2) + '\n';
       const content = JSON.stringify(wrapFaceplate(doc), null, 2) + '\n';
-      await ctx.project.write(`${LIBRARY_PREFIX}${name}.json`, content, null);
-      await ctx.project.write(`${FACEPLATES_PREFIX}${name}.json`, mirror, null);
+      await ctx.project.draft(`${LIBRARY_PREFIX}${name}.json`, content);
+      await ctx.project.draft(`${FACEPLATES_PREFIX}${name}.json`, mirror);
       shell.open?.({ kind: 'viz:faceplate', id: name });
     } catch (e) { shell.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); }
   });
@@ -1465,7 +1483,7 @@ export const activate: Activate = (shell: Shell): void => {
               const name = (r.values.name ?? '').trim();
               if (!/^[\w-]+$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя экрана: "${name}"` }); return; }
               if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `экран "${name}" уже существует` }); return; }
-              await api.write(`${SCREENS_PREFIX}${name}.json`, JSON.stringify(emptyScreen(name), null, 2) + '\n', null);
+              await api.draft(`${SCREENS_PREFIX}${name}.json`, JSON.stringify(emptyScreen(name), null, 2) + '\n');
               open({ kind: 'viz:screen', id: name });
             } catch (e) { fail(e); }
           },
