@@ -35,8 +35,9 @@ export function needLevel(o: ScreenObject, level: number): boolean {
 /** Установка требуемого уровня объекта из значения поля редактора: пустое/0 снимает поле, диапазон 0…1000. */
 export function setObjectLevel(o: ScreenObject, value: unknown): void {
   const n = typeof value === 'string' && value.trim() === '' ? 0 : Number(value);
-  if (!Number.isFinite(n) || n <= 0) { delete o.level; return; }
-  o.level = Math.min(1000, Math.round(n));
+  const rounded = Number.isFinite(n) ? Math.round(n) : 0;
+  if (rounded <= 0) { delete o.level; return; }
+  o.level = Math.min(1000, rounded);
 }
 export interface ScreenModel {
   name: string;

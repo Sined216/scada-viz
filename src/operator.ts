@@ -167,6 +167,10 @@ function applyLevel(level: number): void {
 }
 
 function showLogin(required?: number): void {
+  // Окно управления faceplate — position:fixed поверх страницы; закрываем, чтобы форма входа не оказалась под ним.
+  closeControl();
+  // Обычный вход (без требования уровня) сбрасывает отложенное действие.
+  if (required === undefined) pendingAction = undefined;
   el('login').hidden = false;
   el('app').hidden = true;
   const req = el('loginRequired');
@@ -182,7 +186,8 @@ function showLogin(required?: number): void {
 
 /** Клик по объекту с недостаточным уровнем: вход, затем повторить действие, если прав хватает. */
 function needLevel(required: number, run: () => void): void {
-  if (userLevel >= required) { run(); return; }
+  if (userLevel >= required) { pendingAction = undefined; run(); return; }
+  // Отложенное действие живёт до успешного входа с достаточным уровнем; новый отказ (в т.ч. с другим required) его вытесняет.
   pendingAction = { required, run };
   showLogin(required);
 }
@@ -198,25 +203,28 @@ async function fetchSessionLevel(fallback = 0): Promise<number> {
 async function login(): Promise<void> {
   const name = el<HTMLInputElement>('name').value;
   const password = el<HTMLInputElement>('password').value;
+  const pending = pendingAction;
   try {
     const res = await api('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, password }) });
     const fromLogin = Number(res?.level);
     const level = await fetchSessionLevel(Number.isFinite(fromLogin) ? fromLogin : 0);
     applyLevel(level);
-    const pending = pendingAction;
-    pendingAction = undefined;
     if (pending) {
       if (userLevel >= pending.required) {
+        pendingAction = undefined;
         el('loginError').textContent = '';
         el('loginRequired').hidden = true;
         el('login').hidden = true;
         el('app').hidden = false;
         pending.run();
       } else {
+        // Действие сохраняется: можно повторить вход другим пользователем с достаточным уровнем.
+        pendingAction = pending;
         el('loginError').textContent = 'Недостаточно прав';
       }
       return;
     }
+    pendingAction = undefined;
     el('loginError').textContent = '';
     el('loginRequired').hidden = true;
     el('login').hidden = true;
@@ -297,6 +305,6 @@ async function main(): Promise<void> {
 }
 
 (window as any).doLogin = login;
-(window as any).logout = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
+(window as any).logout = async () => { pendingAction = undefined; await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
 
 void api('/api/session').then((s) => { applyLevel(Number(s?.level) || 0); el('login').hidden = true; el('app').hidden = false; void main(); }).catch(() => { showLogin(); });

@@ -19,7 +19,8 @@ function checkObjectLevel(o: ScreenObject, path: string, issues: ValidationIssue
 export function validateScreen(screen: ScreenModel, path = 'screen'): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (!screen || typeof screen !== 'object') return [{ path, message: 'экран пуст или не является объектом', level: 'error' }];
-  for (const o of screen.objects ?? []) checkObjectLevel(o, path, issues);
+  if (!Array.isArray(screen.objects)) return [{ path, message: 'поле objects экрана должно быть массивом объектов', level: 'error' }];
+  for (const o of screen.objects) checkObjectLevel(o, path, issues);
   return issues;
 }
 
@@ -121,7 +122,7 @@ export function validateSection(
     if (!path.startsWith('screens/') || !path.endsWith('.json')) continue;
     const screen = value as ScreenModel;
     for (const i of validateScreen(screen, path)) issues.push(i);
-    for (const o of screen?.objects ?? []) {
+    for (const o of Array.isArray(screen?.objects) ? screen.objects : []) {
       if (!o.type.startsWith('faceplate:')) continue;
       const state = instanceState(o, types, tagDataType);
       if (state === 'needsTag') {

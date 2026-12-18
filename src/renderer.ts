@@ -132,7 +132,9 @@ def('base:bar', (o, ctx) => {
 
 def('base:button', (o, ctx) => {
   const w = o.width ?? 100, h = o.height ?? 30;
-  const onClick = (): void => {
+  const onClick = (e: Event): void => {
+    // Дочерняя кнопка внутри иконки faceplate не должна всплывать в onOpen экземпляра.
+    e.stopPropagation();
     const run = (): void => {
       for (const ev of (o.events?.click ?? []) as Action[]) {
         if (ev.action === 'setTag') { void ctx.write(ev.tag, ev.value).catch((e) => { ctx.onWriteError?.(ev.tag, e); }); }
@@ -173,7 +175,8 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
     const win = faceplateWindow(name, 'icon');
     if (!win) return faceplateDiagnostic(`У типа «${name}» нет окна`, o);
     const childCtx = makeCtx(ctx.tags, '', ctx.onWriteError, resolveVars(type, bindings, ctx.tags), bindings, ctx.onFaceplateClick, ctx.level, ctx.onNeedLevel);
-    const onOpen = (): void => {
+    const onOpen = (e: Event): void => {
+      e.stopPropagation();
       const run = (): void => ctx.onFaceplateClick?.(name, bindings);
       if (needLevel(o, ctx.level) && ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run);
       else run();

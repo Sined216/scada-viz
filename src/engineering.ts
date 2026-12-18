@@ -891,8 +891,12 @@ class ScreenEditor implements EditorInstance {
   private setLevel(objs: ScreenObject[], raw: string): void {
     const targets = objs.map((o) => this.doc.objects.indexOf(o)).filter((i) => i >= 0);
     if (!targets.length) return;
-    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    const prev = targets.map((i) => this.doc.objects[i].level);
+    const before = JSON.stringify(this.doc);
     for (const i of targets) setObjectLevel(this.doc.objects[i], raw);
+    // Неизменное значение (например, «0» при отсутствии уровня) не создаёт шаг undo.
+    if (!targets.some((i, k) => this.doc.objects[i].level !== prev[k])) return;
+    this.undoStack.push(before); this.redoStack = [];
     this.revision++; this.changed();
   }
   private renderEvent(el: HTMLElement): void {
