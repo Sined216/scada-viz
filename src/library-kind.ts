@@ -29,7 +29,8 @@ export async function importFaceplate(item: LibraryItemDoc): Promise<Array<{ pat
   const issues = validateFaceplate(payload);
   if (issues.some((i) => i.level === 'error')) throw new Error(`шаблон «${item.name}» некорректен: ${issues[0].message}`);
   const source = (item.payload as FaceplateType)?.origin?.library;
-  const doc: FaceplateType = { ...payload, origin: { library: source || 'library', item: item.name, version: item.version } };
+  // Версия элемента библиотеки и версия документа совпадают (questions.md, п. 117).
+  const doc: FaceplateType = { ...payload, version: item.version, origin: { library: source || 'library', item: item.name, version: item.version } };
   return [
     { path: `${LIBRARY_PREFIX}${doc.name}.json`, content: JSON.stringify(wrapFaceplate(doc, { version: item.version }), null, 2) + '\n' },
     { path: `${FACEPLATES_PREFIX}${doc.name}.json`, content: JSON.stringify(doc, null, 2) + '\n' },

@@ -4,7 +4,7 @@ import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
 import { setObjectLevel, typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, validateFaceplate } from './validate.js';
-import { allFaceplates, faceplateComment, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
+import { allFaceplates, faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
 import { FaceplatesEditor, emptyType, emptyWindow } from './faceplate-editor.js';
 import { faceplateLibraryKind, exportFaceplate } from './library-kind.js';
 import './renderer.js'; // регистрация <scada-screen>
@@ -1315,9 +1315,8 @@ export const activate: Activate = (shell: Shell): void => {
       const files = await faceplateLibraryKind.import(item);
       const required = new Set<string>();
       for (const r of item.requires ?? []) if (r.kind === 'type') required.add(r.name);
-      const payload = item.payload as { variables?: Array<{ dataType?: string }> } | null;
-      const primitives = new Set(['Bool', 'DInt', 'Int', 'Real', 'LReal', 'String', 'Word', 'DWord', 'LWord', 'Byte', 'Time', 'Date', 'SInt', 'USInt', 'UInt', 'UDInt', 'SWord', 'SLInt', 'ULInt', 'Char', 'WChar']);
-        for (const v of (payload?.variables ?? []) as Array<{ dataType?: string }>) if (v.dataType && !primitives.has(v.dataType)) required.add(v.dataType);
+      const payload = item.payload as FaceplateType | null;
+      for (const r of payload ? faceplateRequires(payload) : []) required.add(r.name);
       for (const name of required) {
         if (shell.project && !(await shell.project.read(`types/${name}.json`))) {
           shell.messages.post({ level: 'error', source: 'Визуализация', text: `нет зависимого типа данных: ${name}` });
@@ -1340,13 +1339,17 @@ export const activate: Activate = (shell: Shell): void => {
           shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя типа: "${name}"` });
           return [];
         }
-        const item = JSON.parse(files[0].content) as FaceplateLibraryItem;
-        const doc = unwrapFaceplate(item);
+        if (name !== item.name && shell.project && (await shell.project.read(`${LIBRARY_PREFIX}${name}.json`))) {
+          shell.messages.post({ level: 'error', source: 'Визуализация', text: `тип faceplate уже существует: «${name}»` });
+          return [];
+        }
+        const raw = JSON.parse(files[0].content) as FaceplateLibraryItem;
+        const doc = unwrapFaceplate(raw);
         if (!doc) return [];
         doc.name = name;
-        item.name = name;
-        item.comment = faceplateComment(doc);
-        const lib = JSON.stringify(item, null, 2) + '\n';
+        raw.name = name;
+        raw.comment = faceplateComment(doc);
+        const lib = JSON.stringify(raw, null, 2) + '\n';
         const mirror = JSON.stringify(doc, null, 2) + '\n';
         return [{ path: `${LIBRARY_PREFIX}${name}.json`, content: lib }, { path: `${FACEPLATES_PREFIX}${name}.json`, content: mirror }];
       }

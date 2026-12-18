@@ -18,7 +18,13 @@ export interface FaceplateLibraryItem {
   requires?: Array<{ kind: string; name: string }>;
 }
 
-const PRIMITIVES = new Set(['Bool', 'DInt', 'Int', 'Real', 'LReal', 'String', 'Word', 'DWord', 'LWord', 'Byte', 'Time', 'Date', 'SInt', 'USInt', 'UInt', 'UDInt', 'SWord', 'SLInt', 'ULInt', 'Char', 'WChar']);
+/** Типы данных SCADA (примитивы IEC 61131-3, в которых пишутся переменные типов и тегов). */
+export const SCADA_PRIMITIVES = [
+  'Bool', 'SInt', 'USInt', 'Byte', 'Int', 'UInt', 'Word', 'DInt', 'UDInt', 'DWord',
+  'LInt', 'ULInt', 'LWord', 'Real', 'LReal', 'Time', 'Date', 'Char', 'WChar', 'String',
+];
+
+const PRIMITIVES = new Set(SCADA_PRIMITIVES);
 
 /** Пользовательские типы SCADA, используемые переменными типа (requires элемента библиотеки). */
 export function faceplateRequires(type: FaceplateType): Array<{ kind: string; name: string }> {
@@ -90,11 +96,6 @@ export function setCatalogFromSection(section: Record<string, unknown>): Validat
 }
 
 /** Имена всех типов SCADA проекта (примитивы + пользовательские UDT из раздела types/). */
-export const SCADA_PRIMITIVES = [
-  'Bool', 'SInt', 'USInt', 'Byte', 'Int', 'UInt', 'Word', 'DInt', 'UDInt', 'DWord',
-  'LInt', 'ULInt', 'LWord', 'Real', 'LReal', 'Time', 'Date', 'Char', 'WChar', 'String',
-];
-
 export async function loadScadaTypes(list: (prefix: string) => Promise<Array<{ path: string }>>): Promise<string[]> {
   const found = new Set<string>(SCADA_PRIMITIVES);
   try {

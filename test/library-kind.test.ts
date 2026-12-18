@@ -56,6 +56,7 @@ test('import: библиотека — обёрнутый элемент, зер
   assert.equal(lib.version, 2);
   const payload = lib.payload as FaceplateType;
   assert.equal(payload.name, 'AnalogOutput');
+  assert.equal(payload.version, 2);
   assert.deepEqual(payload.origin, { library: 'library', item: 'AnalogOutput', version: 2 });
   const mirror = JSON.parse(files[1].content) as FaceplateType;
   assert.equal((mirror as unknown as Record<string, unknown>).kind, undefined);
@@ -73,6 +74,13 @@ test('import: имя элемента библиотеки задаёт имя �
   assert.equal(lib.version, 3);
   assert.equal((lib.payload as FaceplateType).name, 'Renamed');
   assert.equal((JSON.parse(files[1].content) as FaceplateType).name, 'Renamed');
+});
+
+test('export: примитив LInt не считается пользовательским типом в requires', async () => {
+  const doc: FaceplateType = { ...type, variables: [{ name: 'n', dataType: 'LInt' }] };
+  const ctx = ctxWith({ 'library/faceplate/AnalogOutput.json': JSON.stringify(wrapped(doc)) });
+  const items = await exportFaceplate('viz:faceplate:AnalogOutput', ctx);
+  assert.deepEqual(items[0].requires, []);
 });
 
 test('export не находит отсутствующий тип', async () => {
