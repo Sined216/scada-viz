@@ -4,7 +4,7 @@ import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
 import { setObjectLevel, typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, validateFaceplate } from './validate.js';
-import { allFaceplates, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, upsertCatalog } from './faceplates.js';
+import { allFaceplates, faceplateComment, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
 import { FaceplatesEditor, emptyType, emptyWindow } from './faceplate-editor.js';
 import { faceplateLibraryKind, exportFaceplate } from './library-kind.js';
 import './renderer.js'; // регистрация <scada-screen>
@@ -21,7 +21,10 @@ async function loadFaceplateCatalog(ctx: EditorContext): Promise<void> {
     for (const f of files) {
       if (!f.path.startsWith(LIBRARY_PREFIX) || !f.path.endsWith('.json')) continue;
       const file = await ctx.project.read(f.path);
-      if (file) types.push(JSON.parse(file.content));
+      if (!file) continue;
+      // в библиотеке может лежать элемент library-item или старый сырой документ типа
+      const doc = unwrapFaceplate(JSON.parse(file.content));
+      if (doc) types.push(doc);
     }
     setCatalog(types);
   } catch { setCatalog([]); }
@@ -962,14 +965,19 @@ class FaceplateEditor extends ScreenEditor {
     super(ctx, name, { path: `${LIBRARY_PREFIX}${name}.json`, pattern: /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/ });
   }
   protected override draftPath(): string { return this.typePath; }
-  protected override draftContent(): string { return JSON.stringify(this.typeDoc, null, 2) + '\n'; }
+  protected override draftContent(): string { return JSON.stringify(wrapFaceplate(this.typeDoc), null, 2) + '\n'; }
+  /** Файл библиотеки (элемент kind 'faceplate' или старый сырой документ) → документ типа. */
+  private parseType(content: string): FaceplateType {
+    const raw = unwrapFaceplate(JSON.parse(content)) ?? emptyType(this.name);
+    return migrateLegacyType(raw) ?? raw;
+  }
 
   override async init(): Promise<this> {
     await loadFaceplateCatalog(this.ctx);
     this.scadaTypes = await loadScadaTypes((p) => this.ctx.project.list(p));
     const f = await this.ctx.project.read(this.typePath);
-    const raw = f ? JSON.parse(f.content) as FaceplateType : emptyType(this.name);
-    this.typeDoc = migrateLegacyType(raw) ?? raw;
+    const raw = f ? this.parseType(f.content) : emptyType(this.name);
+    this.typeDoc = raw;
     this.typeDoc.variables ??= [];
     this.typeDoc.windows ??= [];
     if (!this.typeDoc.windows.length) this.typeDoc.windows.push(emptyWindow(1));
@@ -1044,8 +1052,8 @@ class FaceplateEditor extends ScreenEditor {
   override async discard(): Promise<void> {
     await this.ctx.project.draft(this.typePath, null);
     const f = await this.ctx.project.read(this.typePath);
-    const raw = f ? JSON.parse(f.content) as FaceplateType : emptyType(this.name);
-    this.typeDoc = migrateLegacyType(raw) ?? raw;
+    const raw = f ? this.parseType(f.content) : emptyType(this.name);
+    this.typeDoc = raw;
     this.winIndex = 0;
     this.typeUndo = []; this.typeRedo = [];
     this.base = f?.version ?? null;
@@ -1061,10 +1069,11 @@ class FaceplateEditor extends ScreenEditor {
     const issues = validateFaceplate(this.typeDoc).filter((i) => i.level === 'error');
     if (issues.length) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: issues[0].message }); return; }
     const saved = { ...this.typeDoc, version: (this.typeDoc.version ?? 1) + 1 };
-    const content = JSON.stringify(saved, null, 2) + '\n';
+    const mirror = JSON.stringify(saved, null, 2) + '\n';
+    const content = JSON.stringify(wrapFaceplate(saved), null, 2) + '\n';
     try {
-      // Сначала зеркало: если запись библиотеки не удалась, оператор остаётся на прежней версии.
-      const mirrorBase = await this.ctx.project.write(this.mirrorPath, content, null);
+      // Сначала зеркало (сырой документ): если запись библиотеки не удалась, оператор остаётся на прежней версии.
+      const mirrorBase = await this.ctx.project.write(this.mirrorPath, mirror, null);
       try { this.base = await this.ctx.project.write(this.typePath, content, this.base); }
       catch (e) { await this.ctx.project.write(this.mirrorPath, JSON.stringify(this.typeDoc, null, 2) + '\n', mirrorBase); throw e; }
     } catch (e) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); return; }
@@ -1331,10 +1340,15 @@ export const activate: Activate = (shell: Shell): void => {
           shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя типа: "${name}"` });
           return [];
         }
-        const doc = JSON.parse(files[0].content);
+        const item = JSON.parse(files[0].content) as FaceplateLibraryItem;
+        const doc = unwrapFaceplate(item);
+        if (!doc) return [];
         doc.name = name;
-        const content = JSON.stringify(doc, null, 2) + '\n';
-        return [{ path: `${LIBRARY_PREFIX}${name}.json`, content }, { path: `${FACEPLATES_PREFIX}${name}.json`, content }];
+        item.name = name;
+        item.comment = faceplateComment(doc);
+        const lib = JSON.stringify(item, null, 2) + '\n';
+        const mirror = JSON.stringify(doc, null, 2) + '\n';
+        return [{ path: `${LIBRARY_PREFIX}${name}.json`, content: lib }, { path: `${FACEPLATES_PREFIX}${name}.json`, content: mirror }];
       }
       return files;
     },
@@ -1354,12 +1368,12 @@ export const activate: Activate = (shell: Shell): void => {
     const name = (r.values.name ?? '').trim();
     if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя типа: "${name}"` }); return; }
     if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `тип faceplate уже существует: "${name}"` }); return; }
-    const doc = { name, formatVersion: 2, version: 1, variables: [{ name: 'value', dataType: 'String', default: '' }],
-      windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [] }] };
+    const doc = emptyType(name);
     try {
-      const content = JSON.stringify(doc, null, 2) + '\n';
+      const mirror = JSON.stringify(doc, null, 2) + '\n';
+      const content = JSON.stringify(wrapFaceplate(doc), null, 2) + '\n';
       await ctx.project.write(`${LIBRARY_PREFIX}${name}.json`, content, null);
-      await ctx.project.write(`${FACEPLATES_PREFIX}${name}.json`, content, null);
+      await ctx.project.write(`${FACEPLATES_PREFIX}${name}.json`, mirror, null);
       shell.open?.({ kind: 'viz:faceplate', id: name });
     } catch (e) { shell.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); }
   });

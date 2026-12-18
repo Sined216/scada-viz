@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { FaceplateType } from '../src/model.js';
-import { getFaceplate, setCatalog, setCatalogFromSection } from '../src/faceplates.js';
+import { getFaceplate, setCatalog, setCatalogFromSection, unwrapFaceplate, wrapFaceplate } from '../src/faceplates.js';
 import { instanceState, migrateLegacyType, migrateInstanceBindings, renameBindings, validateFaceplate, validateSection } from '../src/validate.js';
 
 const doc = (): FaceplateType => ({
@@ -133,8 +133,12 @@ test('T056: import honors source library name in origin', async () => {
   const item = { kind: 'faceplate', name: 'AnalogOutput', version: 2,
     payload: { ...doc(), origin: { library: 'GlobalLib', item: 'AnalogOutput', version: 2 } } };
   const files = await importFaceplate(item as any);
-  const imported = JSON.parse(files[0].content);
-  assert.equal(imported.origin.library, 'GlobalLib', 'source library preserved');
+  const lib = JSON.parse(files[0].content);
+  assert.equal(lib.kind, 'faceplate');
+  assert.equal(lib.payload.origin.library, 'GlobalLib', 'source library preserved in library item payload');
+  const imported = JSON.parse(files[1].content);
+  assert.equal(imported.kind, undefined);
+  assert.equal(imported.origin.library, 'GlobalLib', 'source library preserved in mirror');
 });
 
 test('T030: rename variable preserves bindings and property values', () => {
@@ -197,4 +201,23 @@ test('T054: ≥95% incompatible bindings blocked before save', () => {
   }
   const rate = blocked / total;
   assert.ok(rate >= 0.95, `блокировано ${(rate * 100).toFixed(0)}% некорректных привязок`);
+});
+
+test('T055: тип faceplate — элемент библиотеки с payload; старый сырой документ читается', () => {
+  const t = doc();
+  const item = wrapFaceplate(t);
+  assert.equal(item.kind, 'faceplate');
+  assert.equal(item.name, 'AnalogOutput');
+  assert.equal(item.version, 1);
+  assert.equal(item.comment, 'Faceplate AnalogOutput (1 окон)');
+  assert.deepEqual(item.payload, t);
+  assert.deepEqual(item.requires, []);
+  assert.deepEqual(unwrapFaceplate(JSON.parse(JSON.stringify(item))), t, 'обёрнутый элемент разворачивается в документ типа');
+  assert.deepEqual(unwrapFaceplate(JSON.parse(JSON.stringify(t))), t, 'старый сырой документ остаётся документом типа');
+  assert.equal(unwrapFaceplate({ kind: 'screen', name: 'x' }), null);
+  const withUdt: FaceplateType = { ...t, variables: [{ name: 'v', dataType: 'udtHMI_Drive_aV1' }, { name: 'r', dataType: 'Real' }] };
+  assert.deepEqual(wrapFaceplate(withUdt, { version: 4, comment: 'свой' }), {
+    kind: 'faceplate', name: 'AnalogOutput', version: 4, comment: 'свой', payload: withUdt,
+    requires: [{ kind: 'type', name: 'udtHMI_Drive_aV1' }],
+  });
 });

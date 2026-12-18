@@ -1,37 +1,38 @@
 // Библиотечный вид «faceplate»: канонический документ в библиотеке проекта + зеркало в разделе viz.
+// В библиотеке тип — элемент library-item (kind 'faceplate', payload — документ типа); в зеркале — сам документ.
 import type { EditorContext, LibraryItemDoc, LibraryKindHandler } from '@scada/ui-sdk';
-import { FACEPLATES_PREFIX, LIBRARY_PREFIX } from './faceplates.js';
+import { FACEPLATE_KIND, FACEPLATES_PREFIX, LIBRARY_PREFIX, unwrapFaceplate, wrapFaceplate } from './faceplates.js';
 import type { FaceplateType } from './model.js';
 import { validateFaceplate } from './validate.js';
 
-export const FACEPLATE_LIBRARY_KIND = 'faceplate';
-const PRIMITIVES = new Set(['Bool', 'DInt', 'Int', 'Real', 'LReal', 'String', 'Word', 'DWord', 'LWord', 'Byte', 'Time', 'Date', 'SInt', 'USInt', 'UInt', 'UDInt', 'SWord', 'SLInt', 'ULInt', 'Char', 'WChar']);
+export const FACEPLATE_LIBRARY_KIND = FACEPLATE_KIND;
 
 export async function exportFaceplate(ref: string, ctx: EditorContext): Promise<LibraryItemDoc[]> {
   const name = ref.split(':').pop() ?? '';
   if (!name) return [];
   const file = await ctx.project.read(`${LIBRARY_PREFIX}${name}.json`);
   if (!file) return [];
-  const doc = JSON.parse(file.content) as FaceplateType;
+  const raw = JSON.parse(file.content) as unknown;
+  // допустимы оба формата: элемент библиотеки и старый сырой документ типа
+  const doc = unwrapFaceplate(raw);
+  if (!doc) return [];
   if (validateFaceplate(doc).some((i) => i.level === 'error')) {
     throw new Error(`тип «${name}» не проходит проверку и не может быть сохранён в библиотеку`);
   }
-  const requires = [...new Set(doc.variables.map((v) => v.dataType).filter((t) => !PRIMITIVES.has(t)))]
-    .map((t) => ({ kind: 'type', name: t }));
-  return [{ kind: FACEPLATE_LIBRARY_KIND, name: doc.name, version: doc.version,
-    comment: `Faceplate ${doc.name} (${doc.windows.length} окон)`, payload: doc, requires }];
+  const wrappedVersion = (raw as { kind?: string; version?: number }).kind === FACEPLATE_KIND ? (raw as { version?: number }).version : undefined;
+  return [wrapFaceplate(doc, typeof wrappedVersion === 'number' ? { version: wrappedVersion } : {})];
 }
 
 export async function importFaceplate(item: LibraryItemDoc): Promise<Array<{ path: string; content: string }>> {
-  const doc = { ...(item.payload as FaceplateType) };
-  const issues = validateFaceplate(doc);
+  const payload = { ...(item.payload as FaceplateType) };
+  payload.name = item.name;
+  const issues = validateFaceplate(payload);
   if (issues.some((i) => i.level === 'error')) throw new Error(`шаблон «${item.name}» некорректен: ${issues[0].message}`);
   const source = (item.payload as FaceplateType)?.origin?.library;
-  doc.origin = { library: source || 'library', item: item.name, version: item.version };
-  const content = JSON.stringify(doc, null, 2) + '\n';
+  const doc: FaceplateType = { ...payload, origin: { library: source || 'library', item: item.name, version: item.version } };
   return [
-    { path: `${LIBRARY_PREFIX}${doc.name}.json`, content },
-    { path: `${FACEPLATES_PREFIX}${doc.name}.json`, content },
+    { path: `${LIBRARY_PREFIX}${doc.name}.json`, content: JSON.stringify(wrapFaceplate(doc, { version: item.version }), null, 2) + '\n' },
+    { path: `${FACEPLATES_PREFIX}${doc.name}.json`, content: JSON.stringify(doc, null, 2) + '\n' },
   ];
 }
 

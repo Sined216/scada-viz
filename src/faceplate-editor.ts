@@ -3,7 +3,7 @@
 import { html, render, type TemplateResult } from 'lit';
 import type { EditorContext, EditorInstance } from '@scada/ui-sdk';
 import { type FaceplateType, type FaceplateWindow } from './model.js';
-import { FACEPLATES_PREFIX, LIBRARY_PREFIX } from './faceplates.js';
+import { FACEPLATES_PREFIX, LIBRARY_PREFIX, wrapFaceplate } from './faceplates.js';
 
 export const emptyType = (name: string): FaceplateType => ({
   name, formatVersion: 2, version: 1,
@@ -36,10 +36,12 @@ export class FaceplatesEditor implements EditorInstance {
     if (this.names.includes(name)) {
       this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: `тип faceplate уже существует: "${name}"` }); return;
     }
-    const content = JSON.stringify(emptyType(name), null, 2) + '\n';
+    const doc = emptyType(name);
+    const mirror = JSON.stringify(doc, null, 2) + '\n';
+    const content = JSON.stringify(wrapFaceplate(doc), null, 2) + '\n';
     try {
       await this.ctx.project.write(`${LIBRARY_PREFIX}${name}.json`, content, null);
-      await this.ctx.project.write(`${FACEPLATES_PREFIX}${name}.json`, content, null);
+      await this.ctx.project.write(`${FACEPLATES_PREFIX}${name}.json`, mirror, null);
       await this.reload();
       this.ctx.open({ kind: 'viz:faceplate', id: name });
     } catch (e) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); }

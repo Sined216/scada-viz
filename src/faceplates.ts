@@ -1,10 +1,60 @@
 // Каталог типов faceplate: зеркало раздела viz — один источник графики для редактора и оператора.
+// В библиотеке проекта тип — элемент библиотеки (kind 'faceplate', payload — документ типа);
+// в зеркале modules/viz/faceplates/<имя>.json — сам документ типа. Чтение понимает оба формата.
 import { setExtraObjectTypes, type FaceplateType, type FaceplateWindow, type ObjectType } from './model.js';
 import { migrateLegacyType, validateFaceplate, type ValidationIssue } from './validate.js';
 
 export const FACEPLATES_PREFIX = 'modules/viz/faceplates/';
 export const LIBRARY_PREFIX = 'library/faceplate/';
+export const FACEPLATE_KIND = 'faceplate';
 const catalog = new Map<string, FaceplateType>();
+
+export interface FaceplateLibraryItem {
+  kind: 'faceplate';
+  name: string;
+  version: number;
+  comment?: string;
+  payload: FaceplateType;
+  requires?: Array<{ kind: string; name: string }>;
+}
+
+const PRIMITIVES = new Set(['Bool', 'DInt', 'Int', 'Real', 'LReal', 'String', 'Word', 'DWord', 'LWord', 'Byte', 'Time', 'Date', 'SInt', 'USInt', 'UInt', 'UDInt', 'SWord', 'SLInt', 'ULInt', 'Char', 'WChar']);
+
+/** Пользовательские типы SCADA, используемые переменными типа (requires элемента библиотеки). */
+export function faceplateRequires(type: FaceplateType): Array<{ kind: string; name: string }> {
+  return [...new Set((type.variables ?? []).map((v) => v.dataType).filter((t) => !PRIMITIVES.has(t)))]
+    .map((t) => ({ kind: 'type', name: t }));
+}
+
+export function faceplateComment(type: FaceplateType): string {
+  return `Faceplate ${type.name} (${type.windows?.length ?? 0} окон)`;
+}
+
+/** Документ типа → элемент библиотеки проекта (запись только в этом формате). */
+export function wrapFaceplate(type: FaceplateType, opts: { version?: number; comment?: string } = {}): FaceplateLibraryItem {
+  return {
+    kind: FACEPLATE_KIND,
+    name: type.name,
+    version: opts.version ?? type.version ?? 1,
+    comment: opts.comment ?? faceplateComment(type),
+    payload: type,
+    requires: faceplateRequires(type),
+  };
+}
+
+/** Содержимое файла библиотеки (элемент или старый сырой документ) → документ типа. */
+export function unwrapFaceplate(raw: unknown): FaceplateType | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (r.kind === FACEPLATE_KIND && r.payload && typeof r.payload === 'object' && !Array.isArray(r.payload)) {
+    return r.payload as FaceplateType;
+  }
+  // старый формат: файл библиотеки сам был документом типа (v2 или v003 с views/interface)
+  if (typeof r.name === 'string' && ('formatVersion' in r || 'windows' in r || 'views' in r || 'interface' in r)) {
+    return raw as FaceplateType;
+  }
+  return null;
+}
 
 export function setCatalog(types: FaceplateType[]): void {
   catalog.clear();
