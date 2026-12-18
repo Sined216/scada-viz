@@ -23,6 +23,20 @@ export interface ScreenObject {
   events?: { click?: Action[] };
   /** Привязки свойств к внутренним переменным faceplate. */
   bindings?: PropertyBindings;
+  /** Требуемый уровень доступа (как в WinCC): целое 0…1000; 0 или нет поля — доступно всем. */
+  level?: number;
+}
+
+/** Требуется ли для объекта уровень выше текущего уровня пользователя. */
+export function needLevel(o: ScreenObject, level: number): boolean {
+  return (o.level ?? 0) > level;
+}
+
+/** Установка требуемого уровня объекта из значения поля редактора: пустое/0 снимает поле, диапазон 0…1000. */
+export function setObjectLevel(o: ScreenObject, value: unknown): void {
+  const n = typeof value === 'string' && value.trim() === '' ? 0 : Number(value);
+  if (!Number.isFinite(n) || n <= 0) { delete o.level; return; }
+  o.level = Math.min(1000, Math.round(n));
 }
 export interface ScreenModel {
   name: string;

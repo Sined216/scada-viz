@@ -5,12 +5,16 @@ import { LitElement, svg, type TemplateResult } from 'lit';
 import { evalBindingExpression } from './expr.js';
 import { faceplateWindow, getFaceplate } from './faceplates.js';
 import type { Action, Dynamics, FaceplateType, InstanceBindings, ScreenModel, ScreenObject, TagSource } from './model.js';
+import { needLevel } from './model.js';
 
 interface Ctx {
   base: string;
   tags: TagSource;
   vars?: Record<string, unknown>;
   bindings?: InstanceBindings;
+  /** Текущий уровень доступа пользователя (для проверки required level объекта). */
+  level: number;
+  onNeedLevel?: (required: number, run: () => void) => void;
   get(path: string): unknown;
   qual(path: string): number;
   write(path: string, value: unknown): Promise<void>;
@@ -18,13 +22,15 @@ interface Ctx {
   onFaceplateClick?: (typeName: string, bindings: InstanceBindings) => void;
 }
 
-export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void, vars?: Record<string, unknown>, bindings?: InstanceBindings, onFaceplateClick?: (typeName: string, b: InstanceBindings) => void): Ctx {
+export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void, vars?: Record<string, unknown>, bindings?: InstanceBindings, onFaceplateClick?: (typeName: string, b: InstanceBindings) => void, level = 0, onNeedLevel?: (required: number, run: () => void) => void): Ctx {
   return {
     base,
     tags,
     vars,
     bindings,
     onFaceplateClick,
+    level,
+    onNeedLevel,
     get(path) { const v = path.startsWith('.') ? path.slice(1) : path; if (vars && v in vars) return vars[v]; return tags.get(path.startsWith('.') ? base + path : path)?.v; },
     qual(path) { const v = path.startsWith('.') ? path.slice(1) : path; if (vars && v in vars) return 0; return tags.get(path.startsWith('.') ? base + path : path)?.q ?? 4; },
     write(path, value): Promise<void> { const v = path.startsWith('.') ? path.slice(1) : path; const target = bindings?.[v] ?? (path.startsWith('.') ? base + path : path); const p = tags.write(target, value); return Promise.resolve(p).then(() => undefined); },
@@ -127,9 +133,13 @@ def('base:bar', (o, ctx) => {
 def('base:button', (o, ctx) => {
   const w = o.width ?? 100, h = o.height ?? 30;
   const onClick = (): void => {
-    for (const ev of (o.events?.click ?? []) as Action[]) {
-      if (ev.action === 'setTag') { void ctx.write(ev.tag, ev.value).catch((e) => { ctx.onWriteError?.(ev.tag, e); }); }
-    }
+    const run = (): void => {
+      for (const ev of (o.events?.click ?? []) as Action[]) {
+        if (ev.action === 'setTag') { void ctx.write(ev.tag, ev.value).catch((e) => { ctx.onWriteError?.(ev.tag, e); }); }
+      }
+    };
+    if (needLevel(o, ctx.level) && ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run);
+    else run();
   };
   return svg`<g @click=${onClick} style="cursor:pointer">
     <rect x="0" y="0" width=${w} height=${h} rx="4" fill=${String(prop(o, 'fill', ctx) ?? '#2b3a4a')} stroke="#4a5a6a" stroke-width="1"></rect>
@@ -162,9 +172,14 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
     const bindings = (o.bindings ?? {}) as InstanceBindings;
     const win = faceplateWindow(name, 'icon');
     if (!win) return faceplateDiagnostic(`У типа «${name}» нет окна`, o);
-    const childCtx = makeCtx(ctx.tags, '', ctx.onWriteError, resolveVars(type, bindings, ctx.tags), bindings, ctx.onFaceplateClick);
+    const childCtx = makeCtx(ctx.tags, '', ctx.onWriteError, resolveVars(type, bindings, ctx.tags), bindings, ctx.onFaceplateClick, ctx.level, ctx.onNeedLevel);
+    const onOpen = (): void => {
+      const run = (): void => ctx.onFaceplateClick?.(name, bindings);
+      if (needLevel(o, ctx.level) && ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run);
+      else run();
+    };
     return svg`<g transform=${`translate(${o.x} ${o.y})`} style=${ctx.onFaceplateClick ? 'cursor:pointer' : ''}
-      @click=${() => ctx.onFaceplateClick?.(name, bindings)}>${win.objects.map((c) => renderObject(c, childCtx))}</g>`;
+      @click=${onOpen}>${win.objects.map((c) => renderObject(c, childCtx))}</g>`;
   }
   const fn = objects.get(o.type);
   if (!fn) return svg``;
@@ -214,13 +229,15 @@ export function collectTagPaths(model: ScreenModel): string[] {
 }
 
 export class ScadaScreen extends LitElement {
-  static override properties = { model: { type: Object }, tags: { type: Object }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, faceplate: { type: Object } };
+  static override properties = { model: { type: Object }, tags: { type: Object }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, faceplate: { type: Object }, level: { type: Number }, onNeedLevel: { attribute: false } };
   declare model?: ScreenModel;
   declare tags?: TagSource;
   declare rev?: number;
   declare grid?: number;
+  declare level?: number;
   declare onWriteError?: (tag: string, e: Error) => void;
   declare onFaceplateClick?: (typeName: string, bindings: InstanceBindings) => void;
+  declare onNeedLevel?: (required: number, run: () => void) => void;
   /** Показ отдельного вида faceplate (окно управления) вместо целого экрана. */
   declare faceplate?: { name: string; kind: string; bindings: InstanceBindings };
   declare tick: number;
@@ -259,7 +276,7 @@ export class ScadaScreen extends LitElement {
           <rect x="0" y="0" width="320" height="80" fill="#2a1418" stroke="#a33"></rect>
           <text x="10" y="30" fill="#f88" font-size="13">Вид faceplate недоступен</text></svg>`;
       }
-      const ctx = makeCtx(this.tags, '', this.onWriteError, resolveVars(type, this.faceplate.bindings, this.tags), this.faceplate.bindings, this.onFaceplateClick);
+      const ctx = makeCtx(this.tags, '', this.onWriteError, resolveVars(type, this.faceplate.bindings, this.tags), this.faceplate.bindings, this.onFaceplateClick, this.level ?? 0, this.onNeedLevel);
       return svg`<svg viewBox=${`0 0 ${view.width} ${view.height}`} width="100%" height="100%"
         preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
         ${view.objects.map((o) => renderObject(o, ctx))}</svg>`;
@@ -269,7 +286,7 @@ export class ScadaScreen extends LitElement {
       preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
       ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style="fill:var(--mute,#A7B8C7);opacity:.5"/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
-      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, undefined, undefined, this.onFaceplateClick)))}
+      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, undefined, undefined, this.onFaceplateClick, this.level ?? 0, this.onNeedLevel)))}
     </svg>`;
   }
 }
@@ -280,17 +297,23 @@ export interface MountOptions {
   onWriteError?: (tag: string, e: Error) => void;
   onFaceplateClick?: (typeName: string, bindings: InstanceBindings) => void;
   faceplate?: { name: string; kind: string; bindings: InstanceBindings };
+  /** Текущий уровень доступа пользователя (0 — по умолчанию). */
+  level?: number;
+  /** Вызывается при клике по объекту с недостаточным уровнем; `run` выполняет действие. */
+  onNeedLevel?: (required: number, run: () => void) => void;
 }
 
-/** Подключить экран (или отдельный вид faceplate) к контейнеру. Возвращает отмену. */
-export function mountScreen(container: HTMLElement, model: ScreenModel, tags: TagSource, options: MountOptions | ((tag: string, e: Error) => void) = {}): { dispose(): void } {
+/** Подключить экран (или отдельный вид faceplate) к контейнеру. Возвращает отмену и установку уровня. */
+export function mountScreen(container: HTMLElement, model: ScreenModel, tags: TagSource, options: MountOptions | ((tag: string, e: Error) => void) = {}): { dispose(): void; setLevel(level: number): void } {
   const opts: MountOptions = typeof options === 'function' ? { onWriteError: options } : options;
   const el = document.createElement('scada-screen') as ScadaScreen;
   el.model = model;
   el.faceplate = opts.faceplate;
+  el.level = opts.level ?? 0;
+  el.onNeedLevel = opts.onNeedLevel;
   el.onWriteError = opts.onWriteError;
   el.onFaceplateClick = opts.onFaceplateClick;
   el.tags = tags;
   container.append(el);
-  return { dispose: () => { el.remove(); } };
+  return { dispose: () => { el.remove(); }, setLevel: (level: number) => { el.level = level; } };
 }

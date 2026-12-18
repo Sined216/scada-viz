@@ -21,6 +21,7 @@
           "width": { "type": "number" },
           "height": { "type": "number" },
           "rotate": { "type": "number" },
+          "level": { "type": "integer", "minimum": 0, "maximum": 1000 },
           "props": { "type": "object", "additionalProperties": true },
           "dynamics": {
             "type": "object",

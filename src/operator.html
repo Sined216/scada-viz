@@ -11,6 +11,8 @@
   #login input { width: 100%; box-sizing: border-box; padding: 8px; background: #14202b; border: 1px solid #3a4a5a; color: #e6e6e6; border-radius: 4px; }
   #login button { margin-top: 16px; padding: 8px 20px; background: #2E8B57; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
   #loginError { color: #e06c6c; min-height: 1.2em; margin-top: 8px; }
+  #loginRequired { color: #8fa3b5; margin: 8px 0 4px; }
+  #loginRequired[hidden] { display: none; }
   header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid #1c2832; }
   header h1 { font-size: 15px; margin: 0; }
   header select { padding: 5px 8px; background: #14202b; border: 1px solid #3a4a5a; color: #e6e6e6; border-radius: 4px; }
@@ -32,6 +34,7 @@
 <body>
 <div id="login" hidden>
   <h2>Вход</h2>
+  <div id="loginRequired" hidden></div>
   <label>Имя<input id="name"></label>
   <label>Пароль<input id="password" type="password" onkeydown="if(event.key==='Enter')doLogin()"></label>
   <button onclick="doLogin()">Войти</button>

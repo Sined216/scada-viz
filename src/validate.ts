@@ -6,6 +6,23 @@ export interface ValidationIssue { path: string; message: string; level: 'error'
 
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
+/** Требуемый уровень доступа объекта: если задан — целое 0…1000. */
+function checkObjectLevel(o: ScreenObject, path: string, issues: ValidationIssue[]): void {
+  if (o.level === undefined) return;
+  const lv: unknown = o.level;
+  if (typeof lv !== 'number' || !Number.isInteger(lv) || lv < 0 || lv > 1000) {
+    issues.push({ path, message: `объект «${o.name}»: требуемый уровень доступа должен быть целым числом 0…1000`, level: 'error' });
+  }
+}
+
+/** Проверка экрана (формат v1): в частности требуемый уровень доступа объектов. */
+export function validateScreen(screen: ScreenModel, path = 'screen'): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  if (!screen || typeof screen !== 'object') return [{ path, message: 'экран пуст или не является объектом', level: 'error' }];
+  for (const o of screen.objects ?? []) checkObjectLevel(o, path, issues);
+  return issues;
+}
+
 /** V-01…V-10: проверка документа типа по data-model.md. */
 export function validateFaceplate(value: unknown, path = 'faceplate'): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
@@ -42,6 +59,7 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
     for (const o of w.objects ?? []) {
       if (!o.name || objNames.has(o.name)) issues.push({ path: wp, message: `пустое или повторное имя объекта «${o.name}»`, level: 'error' });
       objNames.add(o.name);
+      checkObjectLevel(o, wp, issues);
       for (const variable of Object.values(o.bindings ?? {})) {
         if (!names.has(variable)) issues.push({ path: wp, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
       }
@@ -102,6 +120,7 @@ export function validateSection(
   for (const [path, value] of Object.entries(section)) {
     if (!path.startsWith('screens/') || !path.endsWith('.json')) continue;
     const screen = value as ScreenModel;
+    for (const i of validateScreen(screen, path)) issues.push(i);
     for (const o of screen?.objects ?? []) {
       if (!o.type.startsWith('faceplate:')) continue;
       const state = instanceState(o, types, tagDataType);

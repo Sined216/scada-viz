@@ -2,7 +2,7 @@
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
-import { typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
+import { setObjectLevel, typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, validateFaceplate } from './validate.js';
 import { allFaceplates, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, upsertCatalog } from './faceplates.js';
 import { FaceplatesEditor, emptyType, emptyWindow } from './faceplate-editor.js';
@@ -768,6 +768,7 @@ class ScreenEditor implements EditorInstance {
         { id: 'multi', title: 'Выделение', render: (el: HTMLElement) => {
           render(html`<div class="viz-props"><label class="viz-row"><span>Объектов выбрано</span><span>${n}</span></label></div>`, el);
         } },
+        { id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) },
       ] };
     }
     const p = this.primary;
@@ -778,6 +779,7 @@ class ScreenEditor implements EditorInstance {
       ];
       if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', render: (el: HTMLElement) => this.renderStyle(el) });
       if (o.type === 'base:button' && (o.events?.click ?? []).length) secs.push({ id: 'ev', title: 'Событие: клик', render: (el: HTMLElement) => this.renderEvent(el) });
+      secs.push({ id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) });
       return { sections: secs };
     }
     return { sections: [
@@ -873,6 +875,25 @@ class ScreenEditor implements EditorInstance {
       if (s.kind === 'number') return html`<label class="viz-row"><span>${s.label}</span><input type="number" .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, Number((e.target as HTMLInputElement).value))}></label>`;
       return html`<label class="viz-row"><span>${s.label}</span><input .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}></label>`;
     })}</div>`, el);
+  }
+  private renderLevel(el: HTMLElement): void {
+    const objs = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]).filter((o): o is ScreenObject => !!o);
+    if (!objs.length) { render(html`<div class="viz-props mute">Объект не выбран</div>`, el); return; }
+    const cur = objs[0].level;
+    const same = objs.every((o) => o.level === cur);
+    render(html`<div class="viz-props">
+      <label class="viz-row" title="0 — доступно всем"><span>Требуемый уровень доступа</span>
+        <input type="number" min="0" max="1000" step="1" placeholder="0" .value=${same && cur !== undefined ? String(cur) : ''}
+          @input=${(e: Event) => this.setLevel(objs, (e.target as HTMLInputElement).value)}></label>
+      <div class="viz-hint">0 — доступно всем</div>
+    </div>`, el);
+  }
+  private setLevel(objs: ScreenObject[], raw: string): void {
+    const targets = objs.map((o) => this.doc.objects.indexOf(o)).filter((i) => i >= 0);
+    if (!targets.length) return;
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    for (const i of targets) setObjectLevel(this.doc.objects[i], raw);
+    this.revision++; this.changed();
   }
   private renderEvent(el: HTMLElement): void {
     const o = this.doc.objects[this.primary];
