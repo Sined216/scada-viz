@@ -1,11 +1,11 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
-import { SHELL_VERSION, type Activate, type EditorContext, type EditorInstance, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
+import { SHELL_VERSION, type Activate, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
 import { setObjectLevel, typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, validateFaceplate } from './validate.js';
-import { allFaceplates, faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
-import { FaceplatesEditor, emptyType, emptyWindow } from './faceplate-editor.js';
+import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
+import { emptyType, emptyWindow } from './faceplate-editor.js';
 import { faceplateLibraryKind, exportFaceplate } from './library-kind.js';
 import './renderer.js'; // регистрация <scada-screen>
 
@@ -15,19 +15,22 @@ const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, w
 
 /** Прочитать все типы faceplate проекта в общий каталог (используют редактор экрана и редактор типа). */
 async function loadFaceplateCatalog(ctx: EditorContext): Promise<void> {
+  let files: Array<{ path: string }>;
   try {
-    const files = await ctx.project.list(LIBRARY_PREFIX, { draft: true });
-    const types = [];
-    for (const f of files) {
-      if (!f.path.startsWith(LIBRARY_PREFIX) || !f.path.endsWith('.json')) continue;
+    files = await ctx.project.list(LIBRARY_PREFIX, { draft: true });
+  } catch { return; /* список не получен — оставляем прежний каталог: показанные экземпляры не пропадают */ }
+  const types = [];
+  for (const f of files) {
+    if (!f.path.startsWith(LIBRARY_PREFIX) || !f.path.endsWith('.json')) continue;
+    try {
       const file = await ctx.project.read(f.path, { draft: true });
       if (!file) continue;
       // в библиотеке может лежать элемент library-item или старый сырой документ типа
       const doc = unwrapFaceplate(JSON.parse(file.content));
       if (doc) types.push(doc);
-    }
-    setCatalog(types);
-  } catch { setCatalog([]); }
+    } catch { /* один нечитаемый файл не отменяет остальные */ }
+  }
+  setCatalog(types);
 }
 
 async function loadTagTypes(ctx: EditorContext): Promise<Map<string, string>> {
@@ -126,7 +129,7 @@ function injectStyles(): void {
   .viz-tgroup{display:flex;flex-direction:column;gap:6px}
   .viz-tgroup-title{color:var(--mute,#A7B8C7);font-size:12px;font-weight:600;border-bottom:1px solid var(--line,#293C4D);padding-bottom:3px}
   .viz-tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:4px}
-  .viz-tool{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;background:var(--panel2,#1D2C3B);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:pointer;font-size:11px}
+  .viz-tool{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;background:var(--panel2,#1D2C3B);color:var(--text,#E2EAF1);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);cursor:grab;font-size:11px}
   .viz-tool:hover{background:var(--hover,#24394A);border-color:var(--accent,#16B8A6)}
   .viz-tool-ico{display:flex;align-items:center;justify-content:center;height:22px;color:var(--text,#E2EAF1)}
   .viz-toolbox .viz-tool-ico svg{width:20px;height:20px}
@@ -234,6 +237,10 @@ class ScreenEditor implements EditorInstance {
   /** Открытое контекстное меню слоя и его обработчики закрытия. */
   private ctxMenu: HTMLElement | null = null;
   private ctxOff: { away: (ev: PointerEvent) => void; esc: (ev: KeyboardEvent) => void } | null = null;
+  /** Подключение приёма бросков на холст (отключение при dispose). */
+  private offDrop: (() => void) | null = null;
+  /** Обработчик броска элемента библиотеки; назначает модуль при открытии вкладки. */
+  libraryDrop: ((p: DragPayload, e: DragEvent) => void | Promise<void>) | null = null;
   get currentLayer(): number { return this.curLayer; }
   get hasSelection(): boolean { return this.sel.size > 0; }
   private zoom = 1;
@@ -251,16 +258,16 @@ class ScreenEditor implements EditorInstance {
   async init(): Promise<this> {
     await loadFaceplateCatalog(this.ctx);
     this.tagTypes = await loadTagTypes(this.ctx);
+    // рабочая версия проекта (draft — полная копия work/); сохранённый файл рабочей папки — только для отметки «изменено»
     const f = await this.ctx.project.read(this.path);
-    let content: string | null = f ? f.content : null;
-    // экран может быть только в рабочей версии (черновике): только что создан, но ещё не записан «Сохранить»
-    let dirty = false;
-    try {
-      const d = await this.ctx.project.read(this.path, { draft: true });
-      if (d && d.content !== content) { content = d.content; dirty = true; }
-    } catch { /* черновик нечитаем — остаётся рабочая папка */ }
+    const s = await this.ctx.project.read(this.path, { saved: true }).catch(() => null);
+    const content: string | null = f ? f.content : null;
     this.doc = content ? JSON.parse(content) as ScreenModel : { name: this.name, width: 1280, height: 720, background: '#0e141a', objects: [] };
     this.doc.objects ??= [];
+    let dirty = false;
+    if (content !== null) {
+      try { dirty = !s || JSON.stringify(JSON.parse(s.content)) !== JSON.stringify(this.doc); } catch { dirty = true; }
+    }
     // FR-014: миграция старых экземпляров faceplate v1 (props.tag → bindings)
     this.doc.objects = this.doc.objects.map((o) => {
       if (!o.type.startsWith('faceplate:') || o.bindings && Object.keys(o.bindings).length) return o;
@@ -276,8 +283,22 @@ class ScreenEditor implements EditorInstance {
     this.savedRevision = 0;
     this.ctx.setDirty(dirty);
     this.paint();
+    this.bindDrop();
     return this;
   }
+  /** Приём бросков: объект из тулбокса и элемент библиотеки. */
+  protected bindDrop(): void {
+    this.offDrop?.();
+    this.offDrop = this.ctx.acceptDrop(this.element, ['library', 'viz-tool'], (p, e) => {
+      if (p.kind === 'viz-tool') { this.addObject(p.ref, this.dropPoint(e)); this.repaintSoon(); return; }
+      if (this.libraryDrop) void this.libraryDrop(p, e);
+    });
+  }
+  /**
+   * Перерисовать холст в следующем кадре после броска: браузер может не перерисовать DOM, изменённый
+   * внутри drop/dragend, до следующего действия пользователя — экземпляр «исчезал» до клика.
+   */
+  repaintSoon(): void { requestAnimationFrame(() => { this.paint(); }); }
   /** Стабильная сортировка объектов: по слою (слой 0 — верхний, рисуется последним), внутри слоя порядок сохраняется. */
   protected normalizeLayers(): void {
     const idx = this.doc.objects.map((o, i) => ({ o, i }));
@@ -341,7 +362,7 @@ class ScreenEditor implements EditorInstance {
     this.notifyLayers();
   }
 
-  addObject(type?: string): void {
+  addObject(type?: string, at?: { x: number; y: number } | null): void {
     const t = type ?? 'base:rect';
     const def = typeOf(t);
     if (!def) return;
@@ -350,6 +371,7 @@ class ScreenEditor implements EditorInstance {
     while (this.doc.objects.some((x) => x.name === n)) n = `${o.name}${i++}`;
     o.name = n;
     o.layer = this.curLayer;
+    if (at) { o.x = this.snapVal(at.x); o.y = this.snapVal(at.y); }
     this.commit(() => {
       const at = this.layerEndOf(this.doc.objects, this.curLayer);
       this.doc.objects.splice(at, 0, o);
@@ -555,6 +577,8 @@ class ScreenEditor implements EditorInstance {
     const ox = (r.width - vb.width * scale) / 2, oy = (r.height - vb.height * scale) / 2;
     return { x: (e.clientX - r.left - ox) / scale, y: (e.clientY - r.top - oy) / scale };
   }
+  /** Точка броска в координатах экрана (вставка объекта под курсор). */
+  dropPoint(e: DragEvent): { x: number; y: number } { return this.toSvg(e); }
   private hit(x: number, y: number): number {
     const tol = 5;
     for (let i = this.doc.objects.length - 1; i >= 0; i--) {
@@ -738,11 +762,16 @@ class ScreenEditor implements EditorInstance {
   }
   protected paint(): void { render(this.view(), this.element); }
 
+  /** Подготовить рабочую версию к «Сохранить» (в рабочую папку правки переносит оболочка, см. onSaved). */
   async save(): Promise<void> {
-    this.base = await this.ctx.project.write(this.path, JSON.stringify(this.doc, null, 2) + '\n', this.base);
+    if (this.revision === this.savedRevision) return;
+    await this.ctx.project.draft(this.draftPath(), this.draftContent());
+  }
+  /** «Сохранить» перенесло рабочую версию в рабочую папку: отметка сохранения обновлена. */
+  onSaved(versions: Record<string, string>): void {
+    if (versions[this.path] !== undefined) this.base = versions[this.path];
     this.savedRevision = this.revision;
     this.ctx.setDirty(false);
-    void this.ctx.project.draft(this.draftPath(), null);
   }
   undo(): void {
     const v = this.undoStack.pop();
@@ -770,7 +799,7 @@ class ScreenEditor implements EditorInstance {
   }
   revisionOf(): number { return this.revision; }
   discard(): void { void this.ctx.project.draft(this.draftPath(), null).catch(() => {}); }
-  dispose(): void { window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); window.removeEventListener('viz-faceplate-saved', this.onFaceplateSaved); }
+  dispose(): void { window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); window.removeEventListener('viz-faceplate-saved', this.onFaceplateSaved); this.offDrop?.(); this.offDrop = null; }
 
   properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
@@ -984,13 +1013,14 @@ class FaceplateEditor extends ScreenEditor {
   override async init(): Promise<this> {
     await loadFaceplateCatalog(this.ctx);
     this.scadaTypes = await loadScadaTypes((p) => this.ctx.project.list(p));
+    // рабочая версия проекта; сохранённый файл рабочей папки — только для отметки «изменено»
     const f = await this.ctx.project.read(this.typePath);
-    let content: string | null = f ? f.content : null;
+    const s = await this.ctx.project.read(this.typePath, { saved: true }).catch(() => null);
+    const content: string | null = f ? f.content : null;
     let dirty = false;
-    try {
-      const d = await this.ctx.project.read(this.typePath, { draft: true });
-      if (d && d.content !== content) { content = d.content; dirty = true; }
-    } catch { /* черновик нечитаем — остаётся рабочая папка */ }
+    if (content !== null) {
+      try { dirty = !s || JSON.stringify(JSON.parse(s.content)) !== JSON.stringify(JSON.parse(content)); } catch { dirty = true; }
+    }
     const raw = content ? this.parseType(content) : emptyType(this.name);
     this.typeDoc = raw;
     this.typeDoc.variables ??= [];
@@ -1004,6 +1034,7 @@ class FaceplateEditor extends ScreenEditor {
     this.ctx.setDirty(dirty);
     upsertCatalog([this.typeDoc]);
     this.paint();
+    this.bindDrop();
     return this;
   }
   /** Активное окно типа становится документом ScreenEditor — весь холст работает без дублирования. */
@@ -1083,23 +1114,24 @@ class FaceplateEditor extends ScreenEditor {
   }
   override async save(): Promise<void> {
     this.syncWindow();
+    const json = JSON.stringify(this.typeDoc);
+    if (this.revision === this.savedRevision && json === this.lastTypeJson) return; // правок нет
     const issues = validateFaceplate(this.typeDoc).filter((i) => i.level === 'error');
-    if (issues.length) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: issues[0].message }); return; }
-    const saved = { ...this.typeDoc, version: (this.typeDoc.version ?? 1) + 1 };
-    const mirror = JSON.stringify(saved, null, 2) + '\n';
-    const content = JSON.stringify(wrapFaceplate(saved), null, 2) + '\n';
-    try {
-      // Сначала зеркало (сырой документ): если запись библиотеки не удалась, оператор остаётся на прежней версии.
-      const mirrorBase = await this.ctx.project.write(this.mirrorPath, mirror, null);
-      try { this.base = await this.ctx.project.write(this.typePath, content, this.base); }
-      catch (e) { await this.ctx.project.write(this.mirrorPath, JSON.stringify(this.typeDoc, null, 2) + '\n', mirrorBase); throw e; }
-    } catch (e) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); return; }
-    this.typeDoc = saved;
-    this.lastTypeJson = JSON.stringify(saved);
+    if (issues.length) throw new Error(issues[0].message); // «Сохранить» прерывается: в рабочую папку не пишется неверный тип
+    // версия документа растёт при записи в рабочую папку; сама запись идёт рабочей версией проекта (draft)
+    this.typeDoc = { ...this.typeDoc, version: (this.typeDoc.version ?? 1) + 1 };
+    this.lastTypeJson = JSON.stringify(this.typeDoc);
+    this.revision++;
+    const mirror = JSON.stringify(this.typeDoc, null, 2) + '\n';
+    const content = JSON.stringify(wrapFaceplate(this.typeDoc), null, 2) + '\n';
+    await this.ctx.project.write(this.mirrorPath, mirror, null);
+    await this.ctx.project.write(this.typePath, content, null);
+  }
+  override onSaved(versions: Record<string, string>): void {
+    if (versions[this.typePath] !== undefined) this.base = versions[this.typePath];
+    this.lastTypeJson = JSON.stringify(this.typeDoc);
     this.savedRevision = this.revision;
     this.ctx.setDirty(false);
-    void this.ctx.project.draft(this.typePath, null);
-    void this.ctx.project.draft(this.mirrorPath, null);
     upsertCatalog([this.typeDoc]);
     window.dispatchEvent(new CustomEvent('viz-faceplate-saved', { detail: { name: this.name, version: this.typeDoc.version } }));
   }
@@ -1316,87 +1348,189 @@ if (!customElements.get('viz-layers-panel')) customElements.define('viz-layers-p
 export const activate: Activate = (shell: Shell): void => {
   if (shell.version !== SHELL_VERSION) return;
   shell.editors.register('screens', { open: (ctx: EditorContext) => new ScreensEditor(ctx).init() });
-  shell.editors.register('screen', { open: (ctx: EditorContext) => new ScreenEditor(ctx, ctx.object.id).init() });
-  shell.editors.register('faceplates', { open: (ctx: EditorContext) => new FaceplatesEditor(ctx).init() });
-  shell.editors.register('faceplate', { open: (ctx: EditorContext) => new FaceplateEditor(ctx, ctx.object.id).init() });
+  shell.editors.register('faceplate', { open: async (ctx: EditorContext) => {
+    const ed = await new FaceplateEditor(ctx, ctx.object.id).init();
+    ed.libraryDrop = makeLibraryDrop(ed, ctx);
+    return ed;
+  } });
+  /**
+   * Файлы шаблона faceplate для проекта: проверяет зависимые типы данных и разбирает конфликт имени
+   * с проектом (заменить / переименовать / отмена). `null` — работа прервана: пользователь отказался
+   * или ошибка (сообщение уже показано).
+   */
+  const prepareFaceplateFiles = async (item: LibraryItemDoc): Promise<Array<{ path: string; content: string }> | null> => {
+    const files = await faceplateLibraryKind.import(item);
+    const required = new Set<string>();
+    for (const r of item.requires ?? []) if (r.kind === 'type') required.add(r.name);
+    const payload = item.payload as FaceplateType | null;
+    for (const r of payload ? faceplateRequires(payload) : []) required.add(r.name);
+    for (const name of required) {
+      if (shell.project && !(await shell.project.read(`types/${name}.json`, { draft: true }))) {
+        shell.messages.post({ level: 'error', source: 'Визуализация', text: `нет зависимого типа данных: ${name}` });
+        return null;
+      }
+    }
+    const target = files[0]?.path;
+    const existing = target && shell.project ? await shell.project.read(target, { draft: true }) : null;
+    if (!existing || !shell.dialog) return files;
+    const r = await shell.dialog({
+      title: 'Шаблон faceplate',
+      text: `Тип «${item.name}» уже есть в проекте.`,
+      fields: [{ id: 'name', label: 'Имя для вставки', value: item.name }],
+      buttons: [{ id: 'replace', label: 'Заменить', primary: true }, { id: 'rename', label: 'Переименовать' }, { id: 'cancel', label: 'Отмена' }],
+    });
+    if (r?.button === 'cancel' || !r) return null;
+    if (r.button === 'rename') {
+      const name = (r.values.name ?? '').trim();
+      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
+        shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя типа: "${name}"` });
+        return null;
+      }
+      if (name !== item.name && shell.project && (await shell.project.read(`${LIBRARY_PREFIX}${name}.json`, { draft: true }))) {
+        shell.messages.post({ level: 'error', source: 'Визуализация', text: `тип faceplate уже существует: «${name}»` });
+        return null;
+      }
+      const raw = JSON.parse(files[0].content) as FaceplateLibraryItem;
+      const doc = unwrapFaceplate(raw);
+      if (!doc) return null;
+      doc.name = name;
+      raw.name = name;
+      raw.comment = faceplateComment(doc);
+      const lib = JSON.stringify(raw, null, 2) + '\n';
+      const mirror = JSON.stringify(doc, null, 2) + '\n';
+      return [{ path: `${LIBRARY_PREFIX}${name}.json`, content: lib }, { path: `${FACEPLATES_PREFIX}${name}.json`, content: mirror }];
+    }
+    return files;
+  };
+  /**
+   * Вставить шаблон faceplate в редактор экрана (или типа faceplate) экземпляром. `at` — точка броска
+   * мышью в координатах экрана; без неё объект ставится по умолчанию. Возвращает true, если элемент
+   * обработан (вставлен, либо пользователь отменил, либо показана ошибка).
+   */
+  const insertFaceplate = async (editor: ScreenEditor, ctx: EditorContext, item: LibraryItemDoc, scope: string, at?: { x: number; y: number } | null): Promise<boolean> => {
+    let doc: FaceplateType | null;
+    if (scope === 'project') {
+      // элемент библиотеки проекта уже указывает на тип проекта — файлы писать не нужно
+      const raw = unwrapFaceplate(item);
+      doc = raw ? { ...raw, name: item.name } : null;
+    } else {
+      // шаблон из внешней библиотеки сначала переносится в проект (библиотека + зеркало)
+      const files = await prepareFaceplateFiles(item);
+      if (!files) return true; // отменено или ошибка — сообщение уже показано
+      for (const f of files) {
+        const cur = await ctx.project.read(f.path);
+        await ctx.project.write(f.path, f.content, cur?.version ?? null);
+      }
+      const lib = files.find((f) => f.path.startsWith(LIBRARY_PREFIX));
+      doc = lib ? unwrapFaceplate(JSON.parse(lib.content)) : null;
+    }
+    if (!doc) {
+      shell.messages.post({ level: 'error', source: 'Визуализация', text: `элемент «${item.name}» не является шаблоном faceplate` });
+      return true;
+    }
+    const errors = validateFaceplate(doc).filter((i) => i.level === 'error');
+    if (errors.length) {
+      shell.messages.post({ level: 'error', source: 'Визуализация', text: `шаблон «${item.name}» некорректен: ${errors[0].message}` });
+      return true;
+    }
+    upsertCatalog([doc]);
+    // сначала экземпляр на холст и перерисовка в следующем кадре (браузер может не перерисовать DOM,
+    // изменённый внутри drop, до следующего действия), затем остальные вкладки перечитают каталог
+    editor.addObject(`faceplate:${doc.name}`, at);
+    editor.repaintSoon();
+    window.dispatchEvent(new CustomEvent('viz-faceplate-saved', { detail: { name: doc.name, version: doc.version } }));
+    shell.messages.post({ level: 'info', source: 'Визуализация', text: editor instanceof FaceplateEditor
+      ? `faceplate «${doc.name}» вставлен в тип`
+      : `faceplate «${doc.name}» вставлен на экран` });
+    return true;
+  };
+  // бросок элемента библиотеки на холст (вид faceplate — экземпляром под курсор); общий для экрана и типа
+  const makeLibraryDrop = (editor: ScreenEditor, ctx: EditorContext) => async (p: DragPayload, e: DragEvent): Promise<void> => {
+    if (p.itemKind !== 'faceplate' || !p.scope || !p.itemPath) return;
+    if (!ctx.library) {
+      shell.messages.post({ level: 'error', source: 'Визуализация', text: 'оболочка не даёт читать библиотеку' });
+      return;
+    }
+    try {
+      const item = await ctx.library.read(p.scope, p.itemPath);
+      await insertFaceplate(editor, ctx, item, p.scope, editor.dropPoint(e));
+    } catch (err) {
+      shell.messages.post({ level: 'error', source: 'Визуализация', text: err instanceof Error ? err.message : String(err) });
+    }
+  };
+  shell.editors.register('screen', { open: async (ctx: EditorContext) => {
+    const ed = await new ScreenEditor(ctx, ctx.object.id).init();
+    ed.libraryDrop = makeLibraryDrop(ed, ctx);
+    return ed;
+  } });
+  /** Где используется тип faceplate: экраны проекта и другие типы (их окна) — рабочая папка и черновик. */
+  const faceplateUsers = async (name: string): Promise<string[]> => {
+    if (!shell.project) return [];
+    const ref = `faceplate:${name}`;
+    const out: string[] = [];
+    const scan = async (prefix: string, label: string, skip?: string): Promise<void> => {
+      const files = await shell.project!.list(prefix, { draft: true });
+      for (const f of files) {
+        if (!f.path.startsWith(prefix) || !f.path.endsWith('.json') || f.path === skip) continue;
+        const raw = await shell.project!.read(f.path, { draft: true });
+        if (!raw) continue;
+        let doc: any;
+        try { doc = JSON.parse(raw.content); } catch { continue; }
+        const windows: any[] = [...(doc?.windows ?? []), ...(doc?.views ?? [])];
+        const objs: any[] = [...(doc?.objects ?? []), ...windows.flatMap((w) => w?.objects ?? [])];
+        if (objs.some((o) => o?.type === ref)) out.push(`${label} «${f.path.slice(prefix.length, -'.json'.length)}»`);
+      }
+    };
+    await scan(SCREENS_PREFIX, 'экран');
+    await scan(FACEPLATES_PREFIX, 'шаблон', `${FACEPLATES_PREFIX}${name}.json`);
+    return out;
+  };
   shell.library.registerKind('faceplate', {
     export: (ref, ctx) => exportFaceplate(ref, ctx),
+    // Новый тип создаётся в библиотеке проекта: рабочая папка библиотеки показывает черновик сразу.
+    create: {
+      label: shell.t('faceplate.create'),
+      run: async () => {
+        const files = await shell.project?.list(LIBRARY_PREFIX, { draft: true }) ?? [];
+        const names = files.filter((f) => f.path.startsWith(LIBRARY_PREFIX) && f.path.endsWith('.json'))
+          .map((f) => f.path.slice(LIBRARY_PREFIX.length, -'.json'.length));
+        let n = 1;
+        while (names.includes(`faceplate${n}`)) n++;
+        const r = await shell.dialog?.({ title: 'Создать тип faceplate',
+          fields: [{ id: 'name', label: 'Имя типа', value: `faceplate${n}` }],
+          buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }] });
+        if (r?.button !== 'ok') return;
+        const name = (r.values.name ?? '').trim();
+        if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя типа: "${name}"` }); return; }
+        if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `тип faceplate уже существует: "${name}"` }); return; }
+        try {
+          const doc = emptyType(name);
+          await shell.project?.draft(`${LIBRARY_PREFIX}${name}.json`, JSON.stringify(wrapFaceplate(doc), null, 2) + '\n');
+          await shell.project?.draft(`${FACEPLATES_PREFIX}${name}.json`, JSON.stringify(doc, null, 2) + '\n');
+          shell.open?.({ kind: 'viz:faceplate', id: name });
+        } catch (e) { shell.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); }
+      },
+    },
+    // Нельзя удалить тип, пока он используется на экранах или в других шаблонах.
+    canDelete: async (item, scope) => {
+      if (scope !== 'project') return null;
+      const users = await faceplateUsers(item.name);
+      return users.length ? `тип faceplate «${item.name}» используется: ${users.join(', ')} — удаление запрещено` : null;
+    },
     // FR-002: двойной клик по типу в панели «Библиотеки» открывает редактор документа типа.
     open: async (item) => {
-      if (!shell.project || !(await shell.project.read(`${LIBRARY_PREFIX}${item.name}.json`))) {
+      if (!shell.project || !(await shell.project.read(`${LIBRARY_PREFIX}${item.name}.json`, { draft: true }))) {
         shell.messages.post({ level: 'warning', source: 'Визуализация', text: `тип «${item.name}» отсутствует в проекте — вставьте его из библиотеки` });
         return null;
       }
       return { kind: 'viz:faceplate', id: item.name };
     },
-    import: async (item) => {
-      const files = await faceplateLibraryKind.import(item);
-      const required = new Set<string>();
-      for (const r of item.requires ?? []) if (r.kind === 'type') required.add(r.name);
-      const payload = item.payload as FaceplateType | null;
-      for (const r of payload ? faceplateRequires(payload) : []) required.add(r.name);
-      for (const name of required) {
-        if (shell.project && !(await shell.project.read(`types/${name}.json`))) {
-          shell.messages.post({ level: 'error', source: 'Визуализация', text: `нет зависимого типа данных: ${name}` });
-          return [];
-        }
-      }
-      const target = files[0]?.path;
-      const existing = target && shell.project ? await shell.project.read(target) : null;
-      if (!existing || !shell.dialog) return files;
-      const r = await shell.dialog({
-        title: 'Шаблон faceplate',
-        text: `Тип «${item.name}» уже есть в проекте.`,
-        fields: [{ id: 'name', label: 'Имя для вставки', value: item.name }],
-        buttons: [{ id: 'replace', label: 'Заменить', primary: true }, { id: 'rename', label: 'Переименовать' }, { id: 'cancel', label: 'Отмена' }],
-      });
-      if (r?.button === 'cancel' || !r) return [];
-      if (r.button === 'rename') {
-        const name = (r.values.name ?? '').trim();
-        if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
-          shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя типа: "${name}"` });
-          return [];
-        }
-        if (name !== item.name && shell.project && (await shell.project.read(`${LIBRARY_PREFIX}${name}.json`))) {
-          shell.messages.post({ level: 'error', source: 'Визуализация', text: `тип faceplate уже существует: «${name}»` });
-          return [];
-        }
-        const raw = JSON.parse(files[0].content) as FaceplateLibraryItem;
-        const doc = unwrapFaceplate(raw);
-        if (!doc) return [];
-        doc.name = name;
-        raw.name = name;
-        raw.comment = faceplateComment(doc);
-        const lib = JSON.stringify(raw, null, 2) + '\n';
-        const mirror = JSON.stringify(doc, null, 2) + '\n';
-        return [{ path: `${LIBRARY_PREFIX}${name}.json`, content: lib }, { path: `${FACEPLATES_PREFIX}${name}.json`, content: mirror }];
-      }
-      return files;
+    import: async (item) => (await prepareFaceplateFiles(item)) ?? [],
+    // Вставка в открытый редактор, который принимает вид: экран или тип faceplate (acceptsLibraryKinds манифеста).
+    insert: async (item, editor, ctx, scope) => {
+      if (!(editor instanceof ScreenEditor)) return false;
+      return insertFaceplate(editor, ctx, item, scope, null);
     },
-  });
-  shell.commands.register('faceplate.list', (): void => { shell.open?.({ kind: 'viz:faceplates', id: 'faceplates' }); });
-  shell.commands.register('faceplate.create', async ({ editor, ctx }): Promise<void> => {
-    if (!ctx || !(editor instanceof FaceplatesEditor)) return;
-    const files = await ctx.project.list(LIBRARY_PREFIX, { draft: true });
-    const names = files.filter((f) => f.path.startsWith(LIBRARY_PREFIX) && f.path.endsWith('.json'))
-      .map((f) => f.path.slice(LIBRARY_PREFIX.length, -'.json'.length));
-    let n = 1;
-    while (names.includes(`faceplate${n}`)) n++;
-    const r = await shell.dialog?.({ title: 'Создать тип faceplate',
-      fields: [{ id: 'name', label: 'Имя типа', value: `faceplate${n}` }],
-      buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }] });
-    if (r?.button !== 'ok') return;
-    const name = (r.values.name ?? '').trim();
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя типа: "${name}"` }); return; }
-    if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `тип faceplate уже существует: "${name}"` }); return; }
-    const doc = emptyType(name);
-    try {
-      const mirror = JSON.stringify(doc, null, 2) + '\n';
-      const content = JSON.stringify(wrapFaceplate(doc), null, 2) + '\n';
-      await ctx.project.draft(`${LIBRARY_PREFIX}${name}.json`, content);
-      await ctx.project.draft(`${FACEPLATES_PREFIX}${name}.json`, mirror);
-      shell.open?.({ kind: 'viz:faceplate', id: name });
-    } catch (e) { shell.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); }
   });
   shell.commands.register('faceplate.toLibrary', async ({ editor, ctx }): Promise<void> => {
     if (!editor || !ctx) return;
@@ -1407,7 +1541,8 @@ export const activate: Activate = (shell: Shell): void => {
       else shell.messages.post({ level: 'info', source: 'Визуализация', text: `тип «${items[0].name}» готов к сохранению в библиотеку` });
     } catch (e) { shell.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) }); }
   });
-  // Тулбокс — одна и та же палитра для редактора экрана и редактора типа faceplate (FR-001).
+  // Тулбокс — палитра объектов для редактора экрана и редактора типа faceplate (FR-001).
+  // Типы faceplate здесь не показываются: их вставляют в экран из библиотеки проекта (вид «faceplate»).
   const renderToolbox = (el: HTMLElement, active: PanelContext): void => {
       const ed = active.editor as ScreenEditor | null;
       render(html`<div class="viz-toolbox">
@@ -1416,19 +1551,14 @@ export const activate: Activate = (shell: Shell): void => {
           <div class="viz-tgrid">${g.types.map((type) => {
             const t = typeOf(type);
             if (!t) return html``;
-            return html`<button class="viz-tool" title=${t.label} @click=${() => ed?.addObject?.(type)}>
+            return html`<button class="viz-tool" title=${t.label} draggable="true"
+              @dragstart=${(e: DragEvent) => active.ctx?.startDrag?.(e, { kind: 'viz-tool', ref: type, label: t.label })}
+              @click=${() => ed?.addObject?.(type)}>
               <span class="viz-tool-ico">${TOOL_ICONS[type] ?? ''}</span>
               <span class="viz-tool-lbl">${t.label}</span>
             </button>`;
           })}</div>
         </div>`)}
-        <div class="viz-tgroup">
-          <div class="viz-tgroup-title">Faceplate</div>
-          <div class="viz-tgrid">${allFaceplates().map((t) => html`<button class="viz-tool" title=${t.name}
-            @click=${() => ed?.addObject?.(`faceplate:${t.name}`)}>
-              <span class="viz-tool-ico">▣</span><span class="viz-tool-lbl">${t.name}</span>
-            </button>`)}</div>
-        </div>
       </div>`, el);
   };
   shell.panels.register('toolbox', { title: 'Тулбокс', when: 'editor:screen', render: renderToolbox });

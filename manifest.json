@@ -32,24 +32,14 @@
     "editors": [
       {
         "id": "screens",
-        "title": "Экраны",
-        "toolbar": [
-          "faceplate.list"
-        ]
+        "title": "Экраны"
       },
       {
         "id": "screen",
         "title": "Экран",
         "multiple": true,
-        "toolbar": [
-          "faceplate.list"
-        ]
-      },
-      {
-        "id": "faceplates",
-        "title": "Faceplate",
-        "toolbar": [
-          "faceplate.create"
+        "acceptsLibraryKinds": [
+          "faceplate"
         ]
       },
       {
@@ -66,21 +56,9 @@
     ],
     "commands": [
       {
-        "id": "faceplate.create",
-        "title": "Создать тип faceplate…",
-        "when": "editor:faceplates",
-        "menu": "Правка"
-      },
-      {
         "id": "faceplate.toLibrary",
         "title": "В библиотеку",
         "when": "editor:faceplate",
-        "menu": "Библиотека"
-      },
-      {
-        "id": "faceplate.list",
-        "title": "Faceplate…",
-        "icon": "faceplate",
         "menu": "Библиотека"
       }
     ],
