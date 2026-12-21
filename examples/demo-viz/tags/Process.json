@@ -1,0 +1,9 @@
+{ "group": "Process", "tags": [
+  { "name": "Tank_Level", "dataType": "Real", "connection": "SIM_1",
+    "binding": { "name": "Tank_Level", "behavior": { "kind": "sine", "min": 10, "max": 90, "periodMs": 60000 } },
+    "mode": "subscription", "cycleMs": 500, "comment": "Плоский тег" },
+  { "name": "Pump_Run", "dataType": "Bool", "connection": "SIM_1",
+    "binding": { "name": "Pump_Run", "behavior": { "kind": "store", "initial": false } },
+    "mode": "poll", "cycleMs": 1000 },
+  { "name": "Recipe_Setpoint", "dataType": "Real", "connection": null, "initial": 50,
+    "comment": "Внутренний тег, переживает перезапуск" } ] }

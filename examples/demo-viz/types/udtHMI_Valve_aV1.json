@@ -1,0 +1,9 @@
+{ "name": "udtHMI_Valve_aV1", "origin": "manual", "version": 1,
+  "comment": "Условный клапан. Командные биты сбрасывает блок в ПЛК (4.5)",
+  "fields": [
+    { "name": "bAutoCmd", "dataType": "Bool", "writable": true },
+    { "name": "bManCmd", "dataType": "Bool", "writable": true },
+    { "name": "rPosSP", "dataType": "Real", "writable": true, "limits": { "min": 0, "max": 100 } },
+    { "name": "rPos", "dataType": "Real", "writable": false, "deadband": 0.2 },
+    { "name": "bOpen", "dataType": "Bool", "writable": false },
+    { "name": "bFault", "dataType": "Bool", "writable": false } ] }

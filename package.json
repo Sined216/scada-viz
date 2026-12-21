@@ -3,19 +3,33 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "Модуль визуализации Web-SCADA: операторская страница, редактор экранов и типов faceplate",
   "files": [
     "manifest.json",
     "schemas",
     "client"
   ],
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {
     "lit": "3.3.3",
-    "@scada/ui-sdk": "*"
+    "@scada/ui-sdk": "file:../scada/packages/ui-sdk"
   },
   "devDependencies": {
-    "@scada/core": "*"
+    "@scada/core": "file:../scada/packages/core",
+    "@scada/module-sdk": "file:../scada/packages/module-sdk",
+    "@types/node": "^24.19.2",
+    "esbuild": "^0.28.2",
+    "playwright": "1.63.0",
+    "typescript": "^7.0.2"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=2 --test-timeout=120000 \"dist/test/**/*.test.js\""
+    "clean": "node scripts/clean.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --test-concurrency=2 --test-timeout=120000 \"dist/test/*.test.js\"",
+    "test:e2e": "node --test --test-concurrency=1 --test-timeout=300000 \"dist/test/e2e/*.test.js\"",
+    "pack": "node scripts/pack.mjs"
   }
 }

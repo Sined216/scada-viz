@@ -1,0 +1,225 @@
+{
+  "name": "mnemo-1",
+  "width": 1280,
+  "height": 720,
+  "background": "#0e141a",
+  "objects": [
+    {
+      "name": "txt_title",
+      "type": "base:text",
+      "x": 40,
+      "y": 36,
+      "props": {
+        "text": "Мнемосхема — аналоговый выход",
+        "fill": "#dce6ef",
+        "size": 22
+      }
+    },
+    {
+      "name": "sep",
+      "type": "base:rect",
+      "x": 40,
+      "y": 70,
+      "width": 500,
+      "height": 3,
+      "props": {
+        "fill": "#2c3d4d"
+      }
+    },
+    {
+      "name": "fp_AO01",
+      "type": "faceplate:AnalogOutput",
+      "x": 60,
+      "y": 120,
+      "bindings": {
+        "rValue": "dbDataTest_AO01.rValue",
+        "iMode": "dbDataTest_AO01.iMode"
+      }
+    },
+    {
+      "name": "ind_mode",
+      "type": "base:ellipse",
+      "x": 560,
+      "y": 110,
+      "width": 40,
+      "height": 40,
+      "props": {
+        "fill": "#808080",
+        "stroke": "#000"
+      },
+      "dynamics": {
+        "fill": {
+          "kind": "ranges",
+          "source": "dbDataTest_AO01.iMode",
+          "ranges": [
+            {
+              "value": 1,
+              "set": "#2E8B57"
+            },
+            {
+              "value": 2,
+              "set": "#c9a227"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "txt_mode",
+      "type": "base:text",
+      "x": 610,
+      "y": 136,
+      "props": {
+        "text": "режим (1=авто, 2=ручн.)",
+        "fill": "#8fa3b5",
+        "size": 13
+      }
+    },
+    {
+      "name": "val_rvalue",
+      "type": "base:value",
+      "x": 560,
+      "y": 190,
+      "props": {
+        "source": "dbDataTest_AO01.rValue",
+        "format": "%.1f",
+        "unit": " %",
+        "size": 26
+      }
+    },
+    {
+      "name": "alarm_hi",
+      "type": "base:ellipse",
+      "x": 560,
+      "y": 250,
+      "width": 30,
+      "height": 30,
+      "props": {
+        "fill": "#b23",
+        "stroke": "#f66"
+      },
+      "dynamics": {
+        "visible": {
+          "kind": "expression",
+          "source": "{dbDataTest_AO01.rValue} > 80"
+        }
+      }
+    },
+    {
+      "name": "txt_alarm",
+      "type": "base:text",
+      "x": 600,
+      "y": 262,
+      "props": {
+        "text": "rValue > 80",
+        "fill": "#f88",
+        "size": 12
+      }
+    },
+    {
+      "name": "ind_alarm",
+      "type": "base:rect",
+      "x": 560,
+      "y": 300,
+      "width": 90,
+      "height": 26,
+      "props": {
+        "fill": "#2b3a4a",
+        "stroke": "#4a5a6a"
+      },
+      "dynamics": {
+        "fill": {
+          "kind": "ranges",
+          "source": "dbDataTest_AO01.wAlarms",
+          "ranges": [
+            {
+              "value": 1,
+              "set": "#c0392b"
+            }
+          ],
+          "default": "#2b3a4a"
+        }
+      }
+    },
+    {
+      "name": "txt_alarm_bit",
+      "type": "base:text",
+      "x": 570,
+      "y": 317,
+      "props": {
+        "text": "wAlarms=1",
+        "fill": "#dce6ef",
+        "size": 12
+      }
+    },
+    {
+      "name": "ind_valve",
+      "type": "base:ellipse",
+      "x": 60,
+      "y": 460,
+      "width": 60,
+      "height": 60,
+      "props": {
+        "fill": "#333",
+        "stroke": "#000"
+      },
+      "dynamics": {
+        "fill": {
+          "kind": "expression",
+          "source": "{VA01.bOpen} ? \"#2E8B57\" : \"#8b2e2e\""
+        }
+      }
+    },
+    {
+      "name": "txt_valve",
+      "type": "base:text",
+      "x": 130,
+      "y": 496,
+      "props": {
+        "text": "VA01 (откр/закр)",
+        "fill": "#8fa3b5",
+        "size": 13
+      }
+    },
+    {
+      "name": "btn_man",
+      "type": "base:button",
+      "x": 560,
+      "y": 380,
+      "width": 150,
+      "height": 32,
+      "props": {
+        "text": "В ручной (iMode=2)"
+      },
+      "events": {
+        "click": [
+          {
+            "action": "setTag",
+            "tag": "dbDataTest_AO01.iMode",
+            "value": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "btn_auto",
+      "type": "base:button",
+      "x": 730,
+      "y": 380,
+      "width": 150,
+      "height": 32,
+      "props": {
+        "text": "В авто (iMode=1)"
+      },
+      "events": {
+        "click": [
+          {
+            "action": "setTag",
+            "tag": "dbDataTest_AO01.iMode",
+            "value": 1
+          }
+        ]
+      }
+    }
+  ]
+}

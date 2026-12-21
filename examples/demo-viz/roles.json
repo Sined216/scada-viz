@@ -1,0 +1,10 @@
+{ "roles": [
+  { "name": "observer", "title": "Наблюдатель", "idleTimeoutMin": null,
+    "rights": ["tags.view", "screens.view"] },
+  { "name": "operator", "title": "Оператор", "idleTimeoutMin": 30, "level": 10,
+    "rights": ["tags.view", "tags.write", "screens.view"] },
+  { "name": "engineer", "title": "Инженер", "idleTimeoutMin": 60,
+    "rights": ["tags.view", "tags.write", "audit.view", "project.upload", "project.rollback", "screens.view"] },
+  { "name": "admin", "title": "Администратор", "idleTimeoutMin": 60, "level": 1000,
+    "rights": ["tags.view", "tags.write", "audit.view", "project.upload", "project.rollback",
+               "modules.manage", "users.manage", "screens.view"] } ] }

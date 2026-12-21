@@ -1,0 +1,165 @@
+{
+  "name": "AnalogOutput",
+  "formatVersion": 2,
+  "version": 1,
+  "variables": [
+    {
+      "name": "rValue",
+      "dataType": "Real",
+      "default": 0,
+      "comment": "Значение"
+    },
+    {
+      "name": "iMode",
+      "dataType": "DInt",
+      "default": 1,
+      "comment": "Режим"
+    },
+    {
+      "name": "color",
+      "dataType": "String",
+      "default": "#8fb3d9",
+      "comment": "Цвет"
+    }
+  ],
+  "windows": [
+    {
+      "id": "icon",
+      "title": "Значок",
+      "kind": "icon",
+      "width": 240,
+      "height": 150,
+      "objects": [
+        {
+          "name": "bg",
+          "type": "base:rect",
+          "x": 0,
+          "y": 0,
+          "width": 240,
+          "height": 150,
+          "props": {
+            "fill": "#14202b",
+            "stroke": "#3a4a5a"
+          }
+        },
+        {
+          "name": "title",
+          "type": "base:text",
+          "x": 12,
+          "y": 22,
+          "props": {
+            "text": "Аналоговый выход",
+            "size": 13
+          },
+          "bindings": {
+            "props.fill": "color"
+          }
+        },
+        {
+          "name": "val",
+          "type": "base:value",
+          "x": 12,
+          "y": 52,
+          "props": {
+            "format": "%.1f",
+            "unit": " %",
+            "size": 24
+          },
+          "bindings": {
+            "props.source": "rValue"
+          }
+        },
+        {
+          "name": "bar",
+          "type": "base:bar",
+          "x": 12,
+          "y": 82,
+          "width": 216,
+          "height": 14,
+          "props": {
+            "min": 0,
+            "max": 100
+          },
+          "bindings": {
+            "props.source": "rValue"
+          }
+        }
+      ]
+    },
+    {
+      "id": "control",
+      "title": "Окно управления",
+      "kind": "control",
+      "width": 320,
+      "height": 220,
+      "objects": [
+        {
+          "name": "bg",
+          "type": "base:rect",
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 220,
+          "props": {
+            "fill": "#14202b",
+            "stroke": "#3a4a5a"
+          }
+        },
+        {
+          "name": "val",
+          "type": "base:value",
+          "x": 14,
+          "y": 20,
+          "props": {
+            "format": "%.1f",
+            "unit": " %",
+            "size": 28
+          },
+          "bindings": {
+            "props.source": "rValue"
+          }
+        },
+        {
+          "name": "btn_auto",
+          "type": "base:button",
+          "x": 14,
+          "y": 150,
+          "width": 130,
+          "height": 34,
+          "props": {
+            "text": "Авто (1)"
+          },
+          "events": {
+            "click": [
+              {
+                "action": "setTag",
+                "tag": "iMode",
+                "value": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "btn_man",
+          "type": "base:button",
+          "x": 160,
+          "y": 150,
+          "width": 130,
+          "height": 34,
+          "props": {
+            "text": "Ручной (2)"
+          },
+          "events": {
+            "click": [
+              {
+                "action": "setTag",
+                "tag": "iMode",
+                "value": 2
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

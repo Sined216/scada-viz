@@ -1,0 +1,7 @@
+{ "name": "udtHMI_AnalogOutput_aV1", "origin": "manual", "version": 1,
+  "comment": "Условный тип по образцу раздела 11.7",
+  "fields": [
+    { "name": "iMode", "dataType": "Int", "writable": true, "comment": "1 авто, 2 ручной" },
+    { "name": "rValue", "dataType": "Real", "writable": false, "deadband": 0.1 },
+    { "name": "rManualValue", "dataType": "Real", "writable": true, "limits": { "min": 0, "max": 100 } },
+    { "name": "wAlarms", "dataType": "Word", "writable": false } ] }

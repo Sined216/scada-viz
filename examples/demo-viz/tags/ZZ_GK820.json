@@ -1,0 +1,33 @@
+{ "group": "ZZ_GK820", "tags": [
+  { "name": "dbDataTest_AO01", "dataType": "udtHMI_AnalogOutput_aV1", "connection": "SIM_1",
+    "binding": { "name": "AO01", "fields": {
+      "iMode": { "kind": "store", "initial": 1 },
+      "rValue": { "kind": "sine", "min": 0, "max": 100, "periodMs": 20000 },
+      "rManualValue": { "kind": "store", "initial": 25 },
+      "wAlarms": { "kind": "const", "value": 0 } } },
+    "mode": "subscription", "cycleMs": 500, "comment": "Условный аналоговый выход" },
+  { "name": "dbDataTest_AO02", "dataType": "udtHMI_AnalogOutput_aV1", "connection": "SIM_1",
+    "binding": { "name": "AO02", "fields": {
+      "iMode": { "kind": "store", "initial": 2 },
+      "rValue": { "kind": "saw", "min": 0, "max": 50, "periodMs": 15000 },
+      "rManualValue": { "kind": "store", "initial": 10 } } },
+    "mode": "poll", "cycleMs": 1000,
+    "overrides": { "rValue": { "deadband": 0.5 } } },
+  { "name": "VA01", "dataType": "udtHMI_Valve_aV1", "connection": "SIM_1",
+    "binding": { "name": "VA01", "fields": {
+      "bAutoCmd": { "kind": "store", "initial": false, "resetAfterMs": 500, "resetTo": false },
+      "bManCmd": { "kind": "store", "initial": false, "resetAfterMs": 500, "resetTo": false },
+      "rPosSP": { "kind": "store", "initial": 0 },
+      "rPos": { "kind": "sine", "min": 0, "max": 100, "periodMs": 30000 },
+      "bOpen": { "kind": "toggle", "periodMs": 10000 },
+      "bFault": { "kind": "const", "value": false } } },
+    "mode": "subscription", "cycleMs": 500 },
+  { "name": "DRV01", "dataType": "udtHMI_Drive_aV1", "connection": "SIM_1",
+    "binding": { "name": "DRV01", "fields": {
+      "Speed.iMode": { "kind": "store", "initial": 1 },
+      "Speed.rValue": { "kind": "random", "min": 1400, "max": 1500 },
+      "Speed.rManualValue": { "kind": "store", "initial": 50 },
+      "bRun": { "kind": "toggle", "periodMs": 20000 },
+      "aTemps": { "kind": "random", "min": 40, "max": 60 },
+      "rCurrent": { "kind": "sine", "min": 3000, "max": 20000, "periodMs": 12000 } } },
+    "mode": "subscription", "cycleMs": 1000 } ] }

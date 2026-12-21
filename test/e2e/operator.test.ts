@@ -1,0 +1,187 @@
+// Окно оператора viz в браузере: вход, экран с объектом требуемого уровня доступа.
+// Проверяется на настоящем runtime с проектом (копия demo-viz + users.json + экран access.json).
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Browser, BrowserContext, Page } from 'playwright';
+import { launch, repoRoot, simModule, sleep, startRuntime, type TestRuntime } from './harness.js';
+
+const vizModule = repoRoot;
+const demoViz = join(repoRoot, 'examples/demo-viz');
+
+/** Копия demo-viz: users.json без паролей, внутренний тег AccessTag и экран access.json. */
+function makeProject(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'viz-op-'));
+  cpSync(demoViz, dir, { recursive: true });
+  // демо-проект копируется как есть: библиотека проекта (элемент kind 'faceplate') валидна и принимается runtime
+  const tagsPath = join(dir, 'tags/Process.json');
+  const tags = JSON.parse(readFileSync(tagsPath, 'utf8'));
+  tags.tags.push({ name: 'AccessTag', dataType: 'Real', connection: null, initial: 0 });
+  tags.tags.push({ name: 'AccessMode', dataType: 'DInt', connection: null, initial: 0 });
+  writeFileSync(tagsPath, JSON.stringify(tags, null, 2));
+  writeFileSync(join(dir, 'users.json'), JSON.stringify({ users: [
+    { name: 'oper', role: 'operator' },
+    { name: 'admin', role: 'admin' },
+  ] }, null, 2));
+  const screen = {
+    name: 'Доступ', width: 640, height: 360,
+    objects: [
+      { name: 'btn_free', type: 'base:button', x: 40, y: 40, width: 180, height: 40,
+        props: { text: 'Без уровня' },
+        events: { click: [{ action: 'setTag', tag: 'AccessTag', value: 7 }] } },
+      { name: 'btn_high', type: 'base:button', x: 40, y: 100, width: 180, height: 40, level: 50,
+        props: { text: 'Закрыть смену' },
+        events: { click: [{ action: 'setTag', tag: 'AccessTag', value: 50 }] } },
+      { name: 'fp', type: 'faceplate:AnalogOutput', x: 300, y: 40, bindings: { rValue: 'AccessTag', iMode: 'AccessMode' } },
+    ],
+  };
+  writeFileSync(join(dir, 'modules/viz/screens/access.json'), JSON.stringify(screen, null, 2));
+  // кнопка окна управления faceplate требует уровень 50 (правка копии в каталоге теста, не demo-данных)
+  const fpPath = join(dir, 'modules/viz/faceplates/AnalogOutput.json');
+  const fp = JSON.parse(readFileSync(fpPath, 'utf8'));
+  fp.windows.find((w: any) => w.kind === 'control').objects.find((o: any) => o.name === 'btn_auto').level = 50;
+  writeFileSync(fpPath, JSON.stringify(fp, null, 2));
+  return dir;
+}
+
+const tagValue = (rt: TestRuntime, name: string): unknown => rt.core.engine.byName.get(name)!.values[0];
+
+async function waitTag(rt: TestRuntime, name: string, expected: unknown, ms = 5000): Promise<void> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (tagValue(rt, name) === expected) return;
+    await sleep(50);
+  }
+  assert.equal(tagValue(rt, name), expected, `значение тега ${name}`);
+}
+
+/** Вход на странице оператора: имя и пустой пароль. */
+async function login(page: Page, name: string): Promise<void> {
+  await page.fill('#name', name);
+  await page.fill('#password', '');
+  await page.click('#login button');
+}
+
+/** Кнопка экрана по подписи (SVG внутри shadow DOM scada-screen; клик всплывает к <g @click>). */
+const screenButton = (page: Page, text: string) => page.locator('#canvas').getByText(text, { exact: true });
+
+/** Открыть экран access на странице оператора (уже после входа). */
+async function openAccessScreen(page: Page): Promise<void> {
+  await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'access'), undefined, { timeout: 10000 });
+  await page.selectOption('#screenList', 'access');
+  await page.click('#openBtn');
+  await page.waitForSelector('#canvas scada-screen');
+  await screenButton(page, 'Закрыть смену').waitFor({ timeout: 10000 });
+}
+
+describe('окно оператора viz: требуемый уровень доступа объекта', () => {
+  let rt: TestRuntime, browser: Browser, proj: string;
+  before(async () => {
+    proj = makeProject();
+    rt = await startRuntime('', { projectDir: proj, devModules: [simModule, vizModule] });
+    browser = await launch();
+  });
+  after(async () => {
+    await browser?.close();
+    await rt?.stop();
+    if (proj) rmSync(proj, { recursive: true, force: true });
+  });
+
+  it('после входа с уровнем ниже требуемого — «Недостаточно прав», действие не выполняется', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
+      assert.equal(await page.locator('#app').isHidden(), true, 'до входа окно приложения скрыто');
+      await login(page, 'oper');
+      await openAccessScreen(page);
+
+      // объект без уровня выполняется сразу, форма входа не появляется
+      await screenButton(page, 'Без уровня').click();
+      await waitTag(rt, 'AccessTag', 7);
+
+      // объект с уровнем 50: у оператора уровень 10 — форма входа с требуемым уровнем, запись не идёт
+      await screenButton(page, 'Закрыть смену').click();
+      await page.waitForSelector('#login:not([hidden])', { timeout: 5000 });
+      assert.equal(await page.locator('#app').isHidden(), true, 'окно приложения скрыто на время входа');
+      assert.equal(await page.locator('#loginRequired').isHidden(), false, 'подсказка о требуемом уровне видна');
+      assert.equal((await page.locator('#loginRequired').textContent())?.trim(), 'Требуется уровень доступа: 50');
+      assert.equal(tagValue(rt, 'AccessTag'), 7, 'действие не выполнено до входа');
+
+      // повторный вход оператором (уровень 10 < 50): отказ, действие по-прежнему не выполнено
+      await login(page, 'oper');
+      await page.waitForFunction(() => document.querySelector('#loginError')?.textContent === 'Недостаточно прав', undefined, { timeout: 5000 });
+      assert.equal(await page.locator('#login').isHidden(), false, 'форма входа осталась');
+      assert.equal(await page.locator('#app').isHidden(), true, 'окно приложения не показано');
+      assert.equal(tagValue(rt, 'AccessTag'), 7, 'действие не выполнено при нехватке прав');
+    } finally { await ctx.close(); }
+  });
+
+  it('после входа с достаточным уровнем действие выполняется', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
+      await login(page, 'oper');
+      await openAccessScreen(page);
+      const before = tagValue(rt, 'AccessTag');
+
+      await screenButton(page, 'Закрыть смену').click();
+      await page.waitForSelector('#login:not([hidden])', { timeout: 5000 });
+      assert.equal((await page.locator('#loginRequired').textContent())?.trim(), 'Требуется уровень доступа: 50');
+      assert.equal(tagValue(rt, 'AccessTag'), before, 'действие ждёт входа');
+
+      // администратор: уровень 1000 ≥ 50 — действие повторяется после входа
+      await login(page, 'admin');
+      await page.waitForSelector('#app:not([hidden])', { timeout: 5000 });
+      await waitTag(rt, 'AccessTag', 50);
+      assert.equal(await page.locator('#login').isHidden(), true, 'форма входа закрыта');
+      assert.equal(await page.locator('#loginRequired').isHidden(), true, 'подсказка о требуемом уровне скрыта');
+    } finally { await ctx.close(); }
+  });
+
+  it('кнопка с уровнем в окне управления faceplate: окно закрывается, форма входа видима; pendingAction переживает отказ', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
+      await login(page, 'oper');
+      await openAccessScreen(page);
+
+      // открыть окно управления экземпляром faceplate (объект экрана без уровня)
+      await page.locator('#canvas').getByText('Аналоговый выход', { exact: true }).click();
+      await page.waitForSelector('#fpOverlay:not([hidden])', { timeout: 5000 });
+      const controlBtn = page.locator('#fpControl').getByText('Авто (1)', { exact: true });
+      await controlBtn.waitFor({ timeout: 5000 });
+
+      // у оператора (10) не хватает уровня 50: оверлей закрывается, форма входа не перекрыта
+      await controlBtn.click();
+      await page.waitForSelector('#login:not([hidden])', { timeout: 5000 });
+      assert.equal(await page.locator('#fpOverlay').isHidden(), true, 'окно управления закрыто перед формой входа');
+      assert.equal((await page.locator('#loginRequired').textContent())?.trim(), 'Требуется уровень доступа: 50');
+      const topId = await page.evaluate(() => {
+        const b = document.getElementById('name')!.getBoundingClientRect();
+        return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.id ?? '';
+      });
+      assert.equal(topId, 'name', 'поле ввода формы входа не перекрыто оверлеем');
+      assert.equal(tagValue(rt, 'AccessMode'), 0, 'запись не выполнена до входа');
+
+      // повторный вход оператором (10 < 50): отказ, но отложенное действие сохранено
+      await login(page, 'oper');
+      await page.waitForFunction(() => document.querySelector('#loginError')?.textContent === 'Недостаточно прав', undefined, { timeout: 5000 });
+      assert.equal(tagValue(rt, 'AccessMode'), 0, 'запись не выполнена при нехватке прав');
+
+      // администратор (1000 ≥ 50): отложенное действие выполняется, окно управления остаётся закрытым
+      await login(page, 'admin');
+      await page.waitForSelector('#app:not([hidden])', { timeout: 5000 });
+      await waitTag(rt, 'AccessMode', 1);
+      assert.equal(await page.locator('#fpOverlay').isHidden(), true, 'окно управления осталось закрытым');
+    } finally { await ctx.close(); }
+  });
+});

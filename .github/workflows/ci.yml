@@ -1,0 +1,75 @@
+# CI модуля viz: сборка и юнит-тесты + отдельно браузерные тесты.
+# Модуль зависит от соседнего репозитория scada: checkout кладёт оба репозитория рядом.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  SCADA_REF: stage-1
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scada-viz
+      - uses: actions/checkout@v4
+        with:
+          repository: Sined216/scada
+          ref: ${{ env.SCADA_REF }}
+          path: scada
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Сборка ядра
+        working-directory: scada
+        run: npm ci && npm run build
+      - name: Зависимости модуля
+        working-directory: scada-viz
+        run: npm ci
+      - name: Проверка типов и юнит-тесты
+        working-directory: scada-viz
+        run: npm run typecheck && npm test
+      - name: Сборка и упаковка модуля
+        working-directory: scada-viz
+        run: npm run build && npm run pack
+      - name: Проверка демо-проекта ядром
+        working-directory: scada-viz
+        run: node --test dist/test/e2e/demo-viz.test.js
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scada-viz
+      - uses: actions/checkout@v4
+        with:
+          repository: Sined216/scada
+          ref: ${{ env.SCADA_REF }}
+          path: scada
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Сборка ядра
+        working-directory: scada
+        run: npm ci && npm run build
+      - name: Зависимости модуля
+        working-directory: scada-viz
+        run: npm ci
+      - name: Браузер Playwright
+        run: npx playwright install --with-deps chromium
+        working-directory: scada-viz
+      - name: Браузерные тесты
+        working-directory: scada-viz
+        run: npm run build && npm run test:e2e 2>&1 | tee browser.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-logs
+          path: scada-viz/browser.log

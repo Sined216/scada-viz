@@ -1,0 +1,10 @@
+{ "name": "udtHMI_Drive_aV1", "origin": "manual", "version": 1,
+  "comment": "Условный привод: вложенный тип, массив, масштабирование",
+  "fields": [
+    { "name": "Speed", "dataType": "udtHMI_AnalogOutput_aV1" },
+    { "name": "bStartCmd", "dataType": "Bool", "writable": true },
+    { "name": "bStopCmd", "dataType": "Bool", "writable": true },
+    { "name": "bRun", "dataType": "Bool", "writable": false },
+    { "name": "aTemps", "dataType": "Real", "array": 4, "writable": false },
+    { "name": "rCurrent", "dataType": "Int", "writable": false,
+      "scale": { "rawMin": 0, "rawMax": 27648, "min": 0, "max": 100 } } ] }

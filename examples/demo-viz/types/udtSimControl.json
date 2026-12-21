@@ -1,0 +1,43 @@
+{
+  "name": "udtSimControl",
+  "origin": "manual",
+  "version": 1,
+  "comment": "Служебный тип симулятора: отказы на заданное время (мс), по истечении проходят сами",
+  "fields": [
+    {
+      "name": "disconnectMs",
+      "dataType": "DInt",
+      "writable": true
+    },
+    {
+      "name": "hangMs",
+      "dataType": "DInt",
+      "writable": true
+    },
+    {
+      "name": "crash",
+      "dataType": "Bool",
+      "writable": true
+    },
+    {
+      "name": "writeErrorMs",
+      "dataType": "DInt",
+      "writable": true
+    },
+    {
+      "name": "writeDelayMs",
+      "dataType": "DInt",
+      "writable": true
+    },
+    {
+      "name": "readErrorMs",
+      "dataType": "DInt",
+      "writable": true
+    },
+    {
+      "name": "dataStopMs",
+      "dataType": "DInt",
+      "writable": true
+    }
+  ]
+}

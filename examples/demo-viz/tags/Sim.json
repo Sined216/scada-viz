@@ -1,0 +1,45 @@
+{
+  "group": "Sim",
+  "tags": [
+    {
+      "name": "SimCtl",
+      "dataType": "udtSimControl",
+      "connection": "SIM_1",
+      "binding": {
+        "name": "__sim",
+        "fields": {
+          "disconnectMs": {
+            "kind": "store",
+            "initial": 0
+          },
+          "hangMs": {
+            "kind": "store",
+            "initial": 0
+          },
+          "crash": {
+            "kind": "store",
+            "initial": false
+          },
+          "writeErrorMs": {
+            "kind": "store",
+            "initial": 0
+          },
+          "writeDelayMs": {
+            "kind": "store",
+            "initial": 0
+          },
+          "readErrorMs": {
+            "kind": "store",
+            "initial": 0
+          },
+          "dataStopMs": {
+            "kind": "store",
+            "initial": 0
+          }
+        }
+      },
+      "mode": "subscription",
+      "cycleMs": 500
+    }
+  ]
+}
