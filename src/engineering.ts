@@ -161,6 +161,8 @@ function injectStyles(): void {
   .viz-ctx-item:hover{background:var(--hover,#24394A)}
   .viz-ctx-item.on{color:var(--accent,#16B8A6)}
   .viz-ctx-item .ico{width:14px;height:14px;flex:none}
+  .viz-ctx-title{padding:4px 8px 6px;font-size:11px;color:var(--mute,#A7B8C7);border-bottom:1px solid var(--line,#293C4D);margin-bottom:2px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .viz-ctx-sep{height:1px;background:var(--line,#293C4D);margin:3px 4px}
   .viz-layers-list .n{padding-right:8px}
   .viz-lobj .tipo{display:inline-flex;align-items:center;flex:none;margin-right:6px;color:var(--mute,#A7B8C7)}
   .viz-lobj.sel .tipo{color:var(--accent,#16B8A6)}
@@ -453,28 +455,60 @@ class ScreenEditor implements EditorInstance {
   isLayerHidden(layer: number): boolean { return this.hiddenLayers.has(layer); }
   /** Контекстное меню слоя (правая кнопка): выбрать редактируемый слой или скрыть его. */
   private layerMenu(e: MouseEvent, layer: number): void {
+    const hidden = this.hiddenLayers.has(layer);
+    this.openContextMenu(e, 'layer', html`
+      <button class="viz-ctx-item ${this.curLayer === layer ? 'on' : ''}" title="Новые объекты будут попадать в этот слой"
+        @click=${() => { this.setLayer(layer); this.closeContextMenu(); }}>${iconPencil}<span>Редактировать слой ${layer}</span></button>
+      <button class="viz-ctx-item" title=${hidden ? 'Показать объекты слоя' : 'Не рисовать объекты слоя'}
+        @click=${() => { this.toggleHidden(layer); this.closeContextMenu(); }}>${hidden ? iconEye : iconEyeOff}<span>${hidden ? 'Показать слой' : 'Скрыть слой'}</span></button>
+    `);
+  }
+  /** Контекстное меню объекта экрана (правая кнопка): выделение и действия над объектом. */
+  private objectMenu(e: MouseEvent, index: number): void {
+    const o = this.doc.objects[index];
+    if (!o) return;
+    if (!this.sel.has(index)) this.pickOne(index);
+    else { this.ctx.propsChanged(); this.paint(); }
+    const one = this.sel.size === 1;
+    const title = one ? o.name : `выбрано объектов: ${this.sel.size}`;
+    this.openContextMenu(e, 'object', html`
+      <div class="viz-ctx-title">${title}</div>
+      <button class="viz-ctx-item" data-act="front" title="Поместить поверх остальных объектов своего слоя"
+        @click=${() => { this.reorder('front'); this.closeContextMenu(); }}>${iconFront}<span>На передний план слоя</span></button>
+      <button class="viz-ctx-item" data-act="up" title="Поднять на один уровень выше в слое"
+        @click=${() => { this.moveZ(1); this.closeContextMenu(); }}>${iconUp}<span>Выше</span></button>
+      <button class="viz-ctx-item" data-act="down" title="Опустить на один уровень ниже в слое"
+        @click=${() => { this.moveZ(-1); this.closeContextMenu(); }}>${iconDown}<span>Ниже</span></button>
+      <button class="viz-ctx-item" data-act="back" title="Поместить под остальные объекты своего слоя"
+        @click=${() => { this.reorder('back'); this.closeContextMenu(); }}>${iconBack}<span>На задний план слоя</span></button>
+      <div class="viz-ctx-sep"></div>
+      <button class="viz-ctx-item" data-act="delete" title="Удалить выбранное"
+        @click=${() => { this.removeSelected(); this.closeContextMenu(); }}>${iconTrash}<span>Удалить</span></button>
+    `);
+  }
+  private openContextMenu(e: MouseEvent, kind: 'layer' | 'object', body: TemplateResult): void {
     e.preventDefault();
     e.stopPropagation();
-    this.closeLayerMenu();
+    this.closeContextMenu();
     const host = document.createElement('div');
     host.className = 'viz-ctx';
-    host.style.left = `${Math.max(4, Math.min(e.clientX, window.innerWidth - 230))}px`;
-    host.style.top = `${Math.max(4, Math.min(e.clientY, window.innerHeight - 100))}px`;
-    const hidden = this.hiddenLayers.has(layer);
-    render(html`
-      <button class="viz-ctx-item ${this.curLayer === layer ? 'on' : ''}" title="Новые объекты будут попадать в этот слой"
-        @click=${() => { this.setLayer(layer); this.closeLayerMenu(); }}>${iconPencil}<span>Редактировать слой ${layer}</span></button>
-      <button class="viz-ctx-item" title=${hidden ? 'Показать объекты слоя' : 'Не рисовать объекты слоя'}
-        @click=${() => { this.toggleHidden(layer); this.closeLayerMenu(); }}>${hidden ? iconEye : iconEyeOff}<span>${hidden ? 'Показать слой' : 'Скрыть слой'}</span></button>
-    `, host);
+    host.dataset.menu = kind;
+    host.style.visibility = 'hidden';
+    render(body, host);
     document.body.appendChild(host);
+    const left = Math.max(4, Math.min(e.clientX, window.innerWidth - host.offsetWidth - 4));
+    const top = Math.max(4, Math.min(e.clientY, window.innerHeight - host.offsetHeight - 4));
+    host.style.left = `${left}px`;
+    host.style.top = `${top}px`;
+    host.style.visibility = '';
     this.ctxMenu = host;
-    const away = (ev: PointerEvent): void => { if (!host.contains(ev.target as Node)) this.closeLayerMenu(); };
-    const esc = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') this.closeLayerMenu(); };
+    const away = (ev: PointerEvent): void => { if (!host.contains(ev.target as Node)) this.closeContextMenu(); };
+    const esc = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') this.closeContextMenu(); };
     this.ctxOff = { away, esc };
-    setTimeout(() => { document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esc, true); }, 0);
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', esc, true);
   }
-  private closeLayerMenu(): void {
+  private closeContextMenu(): void {
     if (this.ctxOff) {
       document.removeEventListener('pointerdown', this.ctxOff.away, true);
       document.removeEventListener('keydown', this.ctxOff.esc, true);
@@ -594,6 +628,7 @@ class ScreenEditor implements EditorInstance {
     return -1;
   }
   private onDown = (e: MouseEvent): void => {
+    if (e.button !== 0) return; // правая кнопка — контекстное меню объекта
     const handle = (e.target as SVGElement | null)?.getAttribute?.('data-handle') ?? null;
     if (handle && this.primary >= 0) {
       const o = this.doc.objects[this.primary];
@@ -675,6 +710,14 @@ class ScreenEditor implements EditorInstance {
     this.revision++; // перерисовать холст на каждом шаге (объект движется вместе с курсором)
     this.paint();
   };
+  /** Правая кнопка по объекту на холсте: выделить его и открыть меню действий. */
+  private onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+    this.closeContextMenu();
+    const p = this.toSvg(e);
+    const i = this.hit(p.x, p.y);
+    if (i >= 0) this.objectMenu(e, i);
+  };
   private onUp = (): void => {
     if (this.marquee) {
       const m = this.marquee;
@@ -754,10 +797,10 @@ class ScreenEditor implements EditorInstance {
         <div class="viz-workspace" style=${this.workspaceStyle()}>
           <scada-screen .model=${this.visibleDoc()} .tags=${noopTags} .rev=${this.revision} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
-            @mousedown=${this.onDown}>${this.selectionRect()}</svg>
+            @mousedown=${this.onDown} @contextmenu=${this.onContextMenu}>${this.selectionRect()}</svg>
         </div>
       </div>
-      <div class="viz-hint">Клик — выбрать, перетащить — переместить. Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
+      <div class="viz-hint">Клик — выбрать, перетащить — переместить, правая кнопка по объекту — меню действий. Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
     </div>`;
   }
   protected paint(): void { render(this.view(), this.element); }
@@ -799,7 +842,7 @@ class ScreenEditor implements EditorInstance {
   }
   revisionOf(): number { return this.revision; }
   discard(): void { void this.ctx.project.draft(this.draftPath(), null).catch(() => {}); }
-  dispose(): void { window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); window.removeEventListener('viz-faceplate-saved', this.onFaceplateSaved); this.offDrop?.(); this.offDrop = null; }
+  dispose(): void { this.closeContextMenu(); window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); window.removeEventListener('viz-faceplate-saved', this.onFaceplateSaved); this.offDrop?.(); this.offDrop = null; }
 
   properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
@@ -847,6 +890,7 @@ class ScreenEditor implements EditorInstance {
       ${open ? objs.map((o) => html`<div class="n viz-lobj ${this.sel.has(o.i) ? 'sel' : ''}${this.dragIndex === o.i ? ' dragging' : ''}" data-obj=${o.i} data-layer=${L} style="--d:1"
           title=${`${o.name} — ${o.type}. Перетащите на другой слой, чтобы перенести`}
           @click=${() => this.selectOnly(o.i)}
+          @contextmenu=${(e: MouseEvent) => this.objectMenu(e, o.i)}
           @pointerdown=${(e: PointerEvent) => this.beginLayerDrag(e, o.i)}>
         <span class="car"></span>
         <i class="tipo">${TOOL_ICONS[o.type] ?? TOOL_ICONS['base:rect']}</i>
