@@ -2,11 +2,13 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Browser, Page } from 'playwright';
 import { createProject, launch, notesModule, openPage, repoRoot, simModule, startStation, type Station } from './harness.js';
 
 const vizModule = repoRoot;
+// Версия модуля — из манифеста, а не литералом: подъём версии не должен ломать браузерные тесты.
+const vizOption = `viz ${(JSON.parse(readFileSync(join(repoRoot, 'manifest.json'), 'utf8')) as { version: string }).version}`;
 const P = 'Виз-Цех';
 
 
@@ -19,7 +21,7 @@ async function openVizProject(browser: Browser, st: Station, name: string) {
   await page.waitForSelector('.pane:not(.hidden) #mod-grid', { timeout: 10000 });
   await page.click('.pane:not(.hidden) [data-cmd=addModule]');
   await page.waitForSelector('#dialog [data-field=mod]', { timeout: 5000 });
-  await page.selectOption('#dialog [data-field=mod]', 'viz 0.1.0');
+  await page.selectOption('#dialog [data-field=mod]', vizOption);
   await page.click('#dialog [data-btn=ok]');
   await page.waitForSelector('[data-node="viz:screens"]', { timeout: 20000 });
   await page.dblclick('[data-node="viz:screens"]');
@@ -54,7 +56,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await page.waitForSelector('.pane:not(.hidden) #mod-grid', { timeout: 10000 });
     await page.click('.pane:not(.hidden) [data-cmd=addModule]');
     await page.waitForSelector('#dialog [data-field=mod]', { timeout: 5000 });
-    await page.selectOption('#dialog [data-field=mod]', 'viz 0.1.0');
+    await page.selectOption('#dialog [data-field=mod]', vizOption);
     await page.click('#dialog [data-btn=ok]');
     await page.waitForSelector('[data-node="viz:screens"]', { timeout: 20000 });
     assert.ok(await page.locator('[data-node="viz:screens"]').count(), 'узел модуля в дереве');
@@ -201,7 +203,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await page.waitForSelector('.pane:not(.hidden) #mod-grid', { timeout: 10000 });
     await page.click('.pane:not(.hidden) [data-cmd=addModule]');
     await page.waitForSelector('#dialog [data-field=mod]', { timeout: 5000 });
-    await page.selectOption('#dialog [data-field=mod]', 'viz 0.1.0');
+    await page.selectOption('#dialog [data-field=mod]', vizOption);
     await page.click('#dialog [data-btn=ok]');
     await page.waitForSelector('[data-node="viz:screens"]', { timeout: 20000 });
     await page.dblclick('[data-node="viz:screens"]');
@@ -225,7 +227,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await page.waitForSelector('.pane:not(.hidden) #mod-grid', { timeout: 10000 });
     await page.click('.pane:not(.hidden) [data-cmd=addModule]');
     await page.waitForSelector('#dialog [data-field=mod]', { timeout: 5000 });
-    await page.selectOption('#dialog [data-field=mod]', 'viz 0.1.0');
+    await page.selectOption('#dialog [data-field=mod]', vizOption);
     await page.click('#dialog [data-btn=ok]');
     await page.waitForSelector('[data-node="viz:screens"]', { timeout: 20000 });
     assert.equal(await page.locator('[data-node="viz:faceplates"]').count(), 0, 'узла faceplate в дереве нет');
