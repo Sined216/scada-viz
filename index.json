@@ -1,0 +1,32 @@
+{
+  "formatVersion": 1,
+  "modules": [
+    {
+      "id": "viz",
+      "name": "Визуализация",
+      "description": "Визуализация: экраны оператора, редактор экранов и типы faceplate для Engineering",
+      "homepage": "https://github.com/Sined216/scada-viz",
+      "provides": [
+        "screen-format@1"
+      ],
+      "versions": [
+        {
+          "version": "0.1.1",
+          "coreApi": "^1.0",
+          "archive": "releases/viz-0.1.1.tgz",
+          "sha256": "fd7dca6389563a843686bff9857b94649ae6bcbba3c88cbada0490006e0ab9ae",
+          "size": 58784,
+          "date": "2026-12-22"
+        },
+        {
+          "version": "0.1.0",
+          "coreApi": "^1.0",
+          "archive": "releases/viz-0.1.0.tgz",
+          "sha256": "5ec8582229bd4e01e1f40400b48b193c24b0486dcc26df40e61c3d60c33a5f91",
+          "size": 58777,
+          "date": "2026-12-22"
+        }
+      ]
+    }
+  ]
+}
