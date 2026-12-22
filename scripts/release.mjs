@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// Выпуск новой версии модуля viz и публикация в основной каталог SCADA.
+// Выпуск новой версии модуля viz. Каталог модулей живёт в самом репозитории:
+// index.json в корне + архивы в releases/. Станция находит его по ссылке на репозиторий.
 // Использование:
-//   npm run release -- patch|minor|major|x.y.z --note "что изменилось" [--e2e] [--dry-run]
+//   npm run release -- patch|minor|major|x.y.z --note "что изменилось" [--e2e]
 //   npm run release -- --catalog-only [--dry-run]
 // Шаги выпуска: bump версии (manifest, package, lock, демо-проект, CHANGELOG) → сборка, typecheck,
-// юнит-тесты (и браузерные с --e2e) → упаковка в releases/ → обновление раздела viz/ в публичном
-// репозитории scada-catalog (архивы всех версий + viz/index.json) → коммит, тег и push scada-viz.
-// --catalog-only публикует текущие архивы releases/ без выпуска новой версии.
+// юнит-тесты (и браузерные с --e2e) → упаковка в releases/ → обновление index.json репозитория →
+// коммит, тег и push scada-viz.
+// --catalog-only обновляет index.json по текущим архивам releases/ без выпуска новой версии.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,7 +22,6 @@ const catalogOnly = argv.includes('--catalog-only');
 const dryRun = argv.includes('--dry-run');
 const withE2e = argv.includes('--e2e');
 const kind = argv.find((a, i) => !a.startsWith('--') && !(noteIdx >= 0 && i === noteIdx + 1));
-const catalogRepo = process.env.CATALOG_REPO ?? 'https://github.com/Sined216/scada-catalog.git';
 const tarExe = process.platform === 'win32' && existsSync('C:\\Windows\\System32\\tar.exe') ? 'C:\\Windows\\System32\\tar.exe' : 'tar';
 
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: root, stdio: 'inherit', ...opts });
@@ -43,68 +42,39 @@ function manifestOf(file) {
   throw new Error(`в архиве ${file} нет manifest.json в корне`);
 }
 
-/** Собрать viz/index.json в папке viz по всем архивам releases/ (тот же формат, что make-catalog.mjs в scada). */
-function writeVizIndex(dir) {
+/** index.json репозитория по всем архивам releases/ (ссылки на архивы относительные, от корня репозитория). */
+function buildIndex() {
+  const releasesDir = join(root, 'releases');
+  const archives = readdirSync(releasesDir).filter((x) => x.endsWith('.tgz')).sort();
+  if (!archives.length) fail('в releases/ нет архивов .tgz — сначала npm run pack');
   const meta = existsSync(join(root, 'catalog-meta.json')) ? JSON.parse(readFileSync(join(root, 'catalog-meta.json'), 'utf8')) : {};
   const modules = new Map();
-  for (const f of readdirSync(dir).filter((x) => x.endsWith('.tgz')).sort()) {
-    const file = join(dir, f);
+  for (const f of archives) {
+    const file = join(releasesDir, f);
     const m = manifestOf(file);
     const buf = readFileSync(file);
     const e = modules.get(m.id) ?? { id: m.id, name: m.name ?? m.id, description: meta[m.id]?.description ?? '', homepage: meta[m.id]?.homepage ?? '', provides: m.provides ?? [], versions: [] };
     e.versions.push({
       version: m.version,
       coreApi: m.coreApi,
-      archive: f,
+      archive: `releases/${f}`,
       sha256: createHash('sha256').update(buf).digest('hex'),
       size: statSync(file).size,
       date: new Date(statSync(file).mtime).toISOString().slice(0, 10),
     });
     modules.set(m.id, e);
   }
-  for (const m of modules.values()) m.versions.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
-  writeFileSync(join(dir, 'index.json'), JSON.stringify({ formatVersion: 1, modules: [...modules.values()] }, null, 2) + '\n');
-  console.log(`[release] viz/index.json: модулей ${modules.size}, версий ${[...modules.values()].reduce((n, m) => n + m.versions.length, 0)}`);
+  const list = [...modules.values()].sort((a, b) => a.id.localeCompare(b.id));
+  for (const m of list) m.versions.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
+  const versions = list.reduce((n, m) => n + m.versions.length, 0);
+  return { json: JSON.stringify({ formatVersion: 1, modules: list }, null, 2) + '\n', modules: list.length, versions };
 }
 
-function publishCatalog() {
-  const releasesDir = join(root, 'releases');
-  const archives = readdirSync(releasesDir).filter((x) => x.endsWith('.tgz'));
-  if (!archives.length) fail('в releases/ нет архивов .tgz — сначала npm run pack');
-  const tmp = mkdtempSync(join(tmpdir(), 'scada-catalog-viz-'));
-  try {
-    const repo = join(tmp, 'repo');
-    const git = (args, cwd = repo) => execFileSync('git', args, { cwd, stdio: 'inherit' });
-    git(['clone', '--depth', '1', '--branch', 'main', catalogRepo, repo], tmp);
-    // Корневой указатель должен ссылаться на viz/index.json — его ведёт основной каталог SCADA.
-    const rootIndex = JSON.parse(readFileSync(join(repo, 'index.json'), 'utf8'));
-    const links = Array.isArray(rootIndex.catalogs) ? rootIndex.catalogs : [];
-    const pointed = links.some((l) => typeof l?.url === 'string' && l.url.replace(/^\.\//, '') === 'viz/index.json');
-    if (!pointed) throw new Error('в основном index.json нет ссылки на viz/index.json — добавьте её в scada (catalog/index.json) и опубликуйте');
-
-    const vizDir = join(repo, 'viz');
-    rmSync(vizDir, { recursive: true, force: true });
-    mkdirSync(vizDir);
-    for (const f of archives) copyFileSync(join(releasesDir, f), join(vizDir, f));
-    if (existsSync(join(root, 'catalog-meta.json'))) copyFileSync(join(root, 'catalog-meta.json'), join(vizDir, 'catalog-meta.json'));
-    writeVizIndex(vizDir);
-    git(['add', '-A', 'viz']);
-    const changes = execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim();
-    if (!changes) {
-      console.log('[release] scada-catalog: раздел viz/ уже актуален');
-      return;
-    }
-    if (dryRun) {
-      console.log(`[release] dry-run: изменения в scada-catalog:\n${changes}`);
-      return;
-    }
-    const version = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')).version;
-    git(['commit', '-m', `viz ${version}: каталог раздела viz/`]);
-    git(['push', 'origin', 'main']);
-    console.log('[release] scada-catalog: раздел viz/ опубликован');
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
+function writeIndex() {
+  const idx = buildIndex();
+  writeFileSync(join(root, 'index.json'), idx.json);
+  console.log(`[release] index.json: модулей ${idx.modules}, версий ${idx.versions}`);
+  return idx;
 }
 
 let version = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')).version;
@@ -116,26 +86,30 @@ if (!catalogOnly && !dryRun) {
   runNpm(['test']);
   if (withE2e) runNpm(['run', 'test:e2e']);
   run(process.execPath, ['scripts/pack.mjs']);
-  const files = ['manifest.json', 'package.json', 'package-lock.json', 'CHANGELOG.md', 'examples/demo-viz/project.json', `releases/viz-${version}.tgz`];
+  writeIndex();
+  const files = ['manifest.json', 'package.json', 'package-lock.json', 'CHANGELOG.md', 'examples/demo-viz/project.json', 'index.json', `releases/viz-${version}.tgz`];
   for (const f of files) if (!existsSync(join(root, f))) fail(`не найден файл выпуска: ${f}`);
   run('git', ['add', '--', ...files]);
   run('git', ['commit', '-m', `viz ${version}: ${note}`]);
   run('git', ['tag', `v${version}`]);
-  publishCatalog();
   const branch = gitOut(['rev-parse', '--abbrev-ref', 'HEAD']);
   run('git', ['push', 'origin', branch]);
   run('git', ['push', 'origin', `v${version}`]);
   console.log(`[release] выпущено viz ${version} (тег v${version})`);
 } else {
-  if (dryRun) packIfMissing();
-  publishCatalog();
-  if (catalogOnly) console.log(`[release] catalog-only: раздел viz/ (${version})${dryRun ? ' проверен в dry-run' : ' опубликован'}`);
-}
-
-/** В dry-run архив текущей версии может отсутствовать (упаковываем во временную папку, не трогая releases/). */
-function packIfMissing() {
-  version = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')).version;
-  const rel = join(root, 'releases', `viz-${version}.tgz`);
-  if (existsSync(rel)) return;
-  fail(`нет архива releases/viz-${version}.tgz — сначала npm run pack`);
+  const indexPath = join(root, 'index.json');
+  const idx = buildIndex();
+  const old = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : '';
+  if (old === idx.json) {
+    console.log('[release] index.json уже актуален');
+  } else if (dryRun) {
+    console.log(`[release] dry-run: index.json изменится (модулей ${idx.modules}, версий ${idx.versions})`);
+  } else {
+    writeIndex();
+    run('git', ['add', '--', 'index.json']);
+    run('git', ['commit', '-m', `viz ${version}: index.json каталога`, '--', 'index.json']);
+    const branch = gitOut(['rev-parse', '--abbrev-ref', 'HEAD']);
+    run('git', ['push', 'origin', branch]);
+    console.log(`[release] index.json репозитория обновлён и отправлен в origin/${branch}`);
+  }
 }
