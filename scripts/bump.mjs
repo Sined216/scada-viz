@@ -56,10 +56,16 @@ function replaceVersion(rel, limit) {
 // (следующие поля version — у соседних пакетов ядра ../scada/packages/*, их не трогаем).
 replaceVersion('manifest.json', 1);
 replaceVersion('package.json', 1);
+// Соседние пакеты ядра (../scada/packages/*) имеют свою версию — снимаем до правки и сверяем после,
+// чтобы подъём версии модуля не задел их и не зависел от совпадения номеров.
+const neighborVersions = (lock) => Object.entries(lock.packages ?? {})
+  .filter(([k, v]) => k.startsWith('../') && v && typeof v.version === 'string')
+  .map(([k, v]) => `${k}@${v.version}`).join(', ');
+const lockBefore = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
 const lockCount = replaceVersion('package-lock.json', 2);
 const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
 if (lock.version !== next || lock.packages[''].version !== next) throw new Error('package-lock.json: версия не обновилась');
-if (lock.packages['../scada/packages/core'].version !== old) throw new Error('package-lock.json: затронута версия соседнего пакета ядра');
+if (neighborVersions(lock) !== neighborVersions(lockBefore)) throw new Error('package-lock.json: затронута версия соседнего пакета ядра');
 
 // Демо-проект закрепляет текущую версию модуля: иначе проверка проекта требует неё установленной.
 const demoPath = join(root, 'examples/demo-viz/project.json');
