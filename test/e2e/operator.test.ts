@@ -38,6 +38,23 @@ function makeProject(): string {
     ],
   };
   writeFileSync(join(dir, 'modules/viz/screens/access.json'), JSON.stringify(screen, null, 2));
+  // компактный faceplate: в окне-значке 240×150 один прямоугольник 60×40 в точке (30, 20)
+  const compact = {
+    name: 'Compact', formatVersion: 2, version: 1,
+    variables: [{ name: 'v', dataType: 'Real', default: 0 }],
+    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [
+      { name: 'box', type: 'base:rect', x: 30, y: 20, width: 60, height: 40, props: { fill: '#123456', stroke: 'none' } },
+    ] }],
+  };
+  writeFileSync(join(dir, 'modules/viz/faceplates/Compact.json'), JSON.stringify(compact, null, 2));
+  writeFileSync(join(dir, 'library/faceplate/Compact.json'), JSON.stringify({
+    kind: 'faceplate', name: 'Compact', version: 1, comment: 'Faceplate Compact', payload: compact, requires: [],
+  }, null, 2));
+  const cropScreen = {
+    name: 'Компакт', width: 640, height: 360,
+    objects: [{ name: 'fp_crop', type: 'faceplate:Compact', x: 300, y: 40, bindings: { v: 'AccessTag' } }],
+  };
+  writeFileSync(join(dir, 'modules/viz/screens/crop.json'), JSON.stringify(cropScreen, null, 2));
   // кнопка окна управления faceplate требует уровень 50 (правка копии в каталоге теста, не demo-данных)
   const fpPath = join(dir, 'modules/viz/faceplates/AnalogOutput.json');
   const fp = JSON.parse(readFileSync(fpPath, 'utf8'));
@@ -182,6 +199,38 @@ describe('окно оператора viz: требуемый уровень д�
       await page.waitForSelector('#app:not([hidden])', { timeout: 5000 });
       await waitTag(rt, 'AccessMode', 1);
       assert.equal(await page.locator('#fpOverlay').isHidden(), true, 'окно управления осталось закрытым');
+    } finally { await ctx.close(); }
+  });
+
+  it('экземпляр faceplate на экране занимает только содержимое окна-значка, без пустых полей окна', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
+      await login(page, 'oper');
+      await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
+      await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'crop'), undefined, { timeout: 10000 });
+      await page.selectOption('#screenList', 'crop');
+      await page.click('#openBtn');
+      await page.waitForSelector('#canvas scada-screen');
+      await page.waitForFunction(() => {
+        const host = document.querySelector('#canvas scada-screen') as any;
+        return !!host?.shadowRoot?.querySelector('rect[fill="#123456"]');
+      }, undefined, { timeout: 10000 });
+      // прямоугольник из окна-значка (30, 20; 60×40) прижат к точке вставки экземпляра (300, 40)
+      const box = await page.evaluate(() => {
+        const host = document.querySelector('#canvas scada-screen') as any;
+        const r = host.shadowRoot.querySelector('rect[fill="#123456"]') as SVGRectElement;
+        const svg = r.ownerSVGElement!;
+        const m = svg.getCTM()!.inverse().multiply(r.getCTM()!);
+        const p0 = new DOMPoint(0, 0).matrixTransform(m);
+        const p1 = new DOMPoint(r.width.baseVal.value, r.height.baseVal.value).matrixTransform(m);
+        return { x: p0.x, y: p0.y, w: p1.x - p0.x, h: p1.y - p0.y };
+      });
+      for (const [k, want] of Object.entries({ x: 300, y: 40, w: 60, h: 40 })) {
+        assert.ok(Math.abs((box as any)[k] - want) < 0.01, `${k}: ${(box as any)[k]} ≈ ${want} (пустые поля окна-значка не занимают экран)`);
+      }
     } finally { await ctx.close(); }
   });
 });

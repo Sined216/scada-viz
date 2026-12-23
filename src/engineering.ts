@@ -7,6 +7,7 @@ import { migrateInstanceBindings, migrateLegacyType, renameBindings, validateFac
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
 import { emptyType, emptyWindow } from './faceplate-editor.js';
 import { faceplateLibraryKind, exportFaceplate } from './library-kind.js';
+import { objectSize } from './bounds.js';
 import './renderer.js'; // регистрация <scada-screen>
 
 const MODULE_ID = 'viz';
@@ -175,21 +176,9 @@ function injectStyles(): void {
   document.head.append(s);
 }
 
-const bbox = (o: ScreenObject): { w: number; h: number } => {
-  if (o.type.startsWith('faceplate:')) {
-    const type = getFaceplate(o.type.slice('faceplate:'.length));
-    const icon = type?.windows?.find((w) => w.kind === 'icon') ?? type?.windows?.[0];
-    return o.width !== undefined && o.height !== undefined
-      ? { w: o.width, h: o.height }
-      : { w: icon?.width ?? 240, h: icon?.height ?? 150 };
-  }
-  if (o.type === 'base:text' || o.type === 'base:value') {
-    const text = String(o.props?.text ?? o.props?.source ?? '');
-    const size = Number(o.props?.size ?? 16);
-    return { w: o.width ?? Math.max(20, text.length * size * 0.62), h: o.height ?? size };
-  }
-  return { w: o.width ?? 20, h: o.height ?? 20 };
-};
+/** Экземпляр faceplate занимает ровно содержимое своего окна-значка: width/height не задают. */
+const isFaceplate = (o: ScreenObject): boolean => o.type.startsWith('faceplate:');
+const bbox = (o: ScreenObject): { w: number; h: number } => objectSize(o);
 
 function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1, dy = y2 - y1;
@@ -272,7 +261,10 @@ class ScreenEditor implements EditorInstance {
     }
     // FR-014: миграция старых экземпляров faceplate v1 (props.tag → bindings)
     this.doc.objects = this.doc.objects.map((o) => {
-      if (!o.type.startsWith('faceplate:') || o.bindings && Object.keys(o.bindings).length) return o;
+      if (!o.type.startsWith('faceplate:')) return o;
+      // размер экземпляра задаёт содержимое окна-значка: устаревшие width/height не храним
+      if (o.width !== undefined || o.height !== undefined) { o = { ...o }; delete o.width; delete o.height; }
+      if (o.bindings && Object.keys(o.bindings).length) return o;
       const type = getFaceplate(o.type.slice('faceplate:'.length));
       return type ? migrateInstanceBindings(o, type) : o;
     });
@@ -677,7 +669,7 @@ class ScreenEditor implements EditorInstance {
     }
     if (this.resizing && this.primary >= 0) {
       const o = this.doc.objects[this.primary];
-      if (o.width === undefined && o.height === undefined) return;
+      if (isFaceplate(o) || (o.width === undefined && o.height === undefined)) return;
       const p = this.toSvg(e);
       const dx = p.x - this.resizeStart.x, dy = p.y - this.resizeStart.y;
       let { ox, oy, ow, oh } = this.resizeStart;
@@ -761,7 +753,7 @@ class ScreenEditor implements EditorInstance {
     }
     if (this.sel.size === 1 && this.primary >= 0) {
       const o = this.doc.objects[this.primary];
-      if (o && !this.hiddenLayers.has(layerOf(o)) && (o.width !== undefined || o.height !== undefined) && o.type !== 'base:line') {
+      if (o && !this.hiddenLayers.has(layerOf(o)) && !isFaceplate(o) && (o.width !== undefined || o.height !== undefined) && o.type !== 'base:line') {
         const { w, h } = bbox(o);
         const hs: Array<[string, number, number]> = [
           ['nw', o.x, o.y], ['n', o.x + w / 2, o.y], ['ne', o.x + w, o.y],
@@ -930,8 +922,8 @@ class ScreenEditor implements EditorInstance {
       <label class="viz-row"><span>Имя</span><input .value=${o.name} @input=${(e: Event) => this.setField(o, 'name', (e.target as HTMLInputElement).value)}></label>
       <label class="viz-row"><span>X</span><input type="number" .value=${String(o.x)} @input=${(e: Event) => this.setField(o, 'x', Number((e.target as HTMLInputElement).value))}></label>
       <label class="viz-row"><span>Y</span><input type="number" .value=${String(o.y)} @input=${(e: Event) => this.setField(o, 'y', Number((e.target as HTMLInputElement).value))}></label>
-      ${o.width !== undefined ? html`<label class="viz-row"><span>Ширина</span><input type="number" .value=${String(o.width)} @input=${(e: Event) => this.setField(o, 'width', Number((e.target as HTMLInputElement).value))}></label>` : html``}
-      ${o.height !== undefined ? html`<label class="viz-row"><span>Высота</span><input type="number" .value=${String(o.height)} @input=${(e: Event) => this.setField(o, 'height', Number((e.target as HTMLInputElement).value))}></label>` : html``}
+      ${o.width !== undefined && !isFaceplate(o) ? html`<label class="viz-row"><span>Ширина</span><input type="number" .value=${String(o.width)} @input=${(e: Event) => this.setField(o, 'width', Number((e.target as HTMLInputElement).value))}></label>` : html``}
+      ${o.height !== undefined && !isFaceplate(o) ? html`<label class="viz-row"><span>Высота</span><input type="number" .value=${String(o.height)} @input=${(e: Event) => this.setField(o, 'height', Number((e.target as HTMLInputElement).value))}></label>` : html``}
     </div>`, el);
   }
   private renderStyle(el: HTMLElement): void {

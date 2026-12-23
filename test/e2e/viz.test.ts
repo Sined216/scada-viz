@@ -541,4 +541,61 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await page.waitForSelector('.pane:not(.hidden) .viz-canvas scada-screen', { timeout: 5000 });
     await ctx.close();
   });
+
+  it('T056: экземпляр faceplate занимает на экране только содержимое окна-значка (рамка и попадание)', async () => {
+    const { page, ctx } = await openVizProject(browser, st, 'Виз-T056');
+    // тип: окно-значок 240×150, но содержимое — прямоугольник 60×40 в точке (30, 20)
+    const typeDoc = { name: 'CropFP', formatVersion: 2, version: 1,
+      variables: [{ name: 'value', dataType: 'Real', default: 0 }],
+      windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [
+        { name: 'box', type: 'base:rect', x: 30, y: 20, width: 60, height: 40, props: { fill: '#123456', stroke: 'none' } },
+      ] }] };
+    const workDir = join(st.dir, 'data', 'projects', 'Виз-T056', 'draft');
+    mkdirSync(join(workDir, 'library/faceplate'), { recursive: true });
+    mkdirSync(join(workDir, 'modules/viz/faceplates'), { recursive: true });
+    writeFileSync(join(workDir, 'library/faceplate/CropFP.json'), JSON.stringify(
+      { kind: 'faceplate', name: 'CropFP', version: 1, comment: 'Faceplate CropFP', payload: typeDoc, requires: [] }, null, 2) + '\n');
+    writeFileSync(join(workDir, 'modules/viz/faceplates/CropFP.json'), JSON.stringify(typeDoc, null, 2) + '\n');
+    st.eng.globals.create('тест-crop');
+    st.eng.globals.rootOf('тест-crop').write('faceplate/CropFP.json',
+      { kind: 'faceplate', name: 'CropFP', version: 1, payload: typeDoc } as any);
+    await page.evaluate(() => window.dispatchEvent(new Event('eng-library-changed')));
+    await page.click('#libstrip .lstab:last-child');
+    const item = '#lib-tree [data-item="project|faceplate/CropFP.json"]';
+    await page.waitForSelector(item, { timeout: 8000 });
+    await page.click(item);
+    await page.waitForSelector('[data-act="insert"]', { timeout: 5000 });
+    await page.click('[data-act="insert"]');
+    const objects = (): any[] => { try { return (JSON.parse(st.draft('Виз-T056', 'modules/viz/screens/main.json') ?? '{}') as any).objects ?? []; } catch { return []; } };
+    for (let i = 0; i < 40 && objects().length < 1; i++) await page.waitForTimeout(100);
+    assert.equal(objects().length, 1, 'экземпляр вставлен в экран');
+    const inst = objects()[0];
+    assert.equal(inst.type, 'faceplate:CropFP');
+    // рамка выделения — по содержимому (60×40), а не по окну-значку 240×150; ручек растяжения нет
+    await page.waitForSelector('.pane:not(.hidden) .viz-overlay rect:not([data-handle])', { timeout: 5000 });
+    const frame = await page.locator('.pane:not(.hidden) .viz-overlay rect:not([data-handle])').first().evaluate((r) => ({
+      x: Number(r.getAttribute('x')), y: Number(r.getAttribute('y')), w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height')),
+    }));
+    assert.deepEqual(frame, { x: inst.x, y: inst.y, w: 60, h: 40 }, 'рамка выделения ограничена содержимым');
+    assert.equal(await page.locator('.pane:not(.hidden) .viz-overlay rect[data-handle]').count(), 0, 'ручек растяжения у экземпляра faceplate нет');
+    // клик в пустом поле окна-значка (вне содержимого) экземпляр не выбирает
+    const pt = async (sx: number, sy: number): Promise<[number, number]> => {
+      const box = (await page.locator('.pane:not(.hidden) .viz-overlay').boundingBox())!;
+      const docW = 1280, docH = 720;
+      const scale = Math.min(box.width / docW, box.height / docH);
+      const ox = (box.width - docW * scale) / 2, oy = (box.height - docH * scale) / 2;
+      return [box.x + ox + sx * scale, box.y + oy + sy * scale];
+    };
+    await page.mouse.click(...(await pt(inst.x + 150, inst.y + 100)));
+    await page.waitForFunction(() => !document.querySelector('.pane:not(.hidden) .viz-overlay rect:not([data-handle])'), null, { timeout: 3000 });
+    assert.deepEqual(await page.locator('#props .pnav .pn').allInnerTexts(), ['Размер', 'Фон'], 'пустое поле окна не принадлежит экземпляру');
+    // клик по содержимому выбирает экземпляр
+    await page.mouse.click(...(await pt(inst.x + 30, inst.y + 20)));
+    await page.waitForSelector('.pane:not(.hidden) .viz-overlay rect:not([data-handle])', { timeout: 3000 });
+    const frame2 = await page.locator('.pane:not(.hidden) .viz-overlay rect:not([data-handle])').first().evaluate((r) => ({
+      w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height')),
+    }));
+    assert.deepEqual(frame2, { w: 60, h: 40 }, 'клик по содержимому выделяет экземпляр по его габаритам');
+    await ctx.close();
+  });
 });

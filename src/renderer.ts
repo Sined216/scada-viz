@@ -4,6 +4,7 @@
 import { LitElement, svg, type TemplateResult } from 'lit';
 import { evalBindingExpression } from './expr.js';
 import { faceplateWindow, getFaceplate } from './faceplates.js';
+import { windowContentBounds } from './bounds.js';
 import type { Action, Dynamics, FaceplateType, InstanceBindings, ScreenModel, ScreenObject, TagSource } from './model.js';
 import { needLevel } from './model.js';
 
@@ -181,7 +182,11 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
       if (needLevel(o, ctx.level) && ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run);
       else run();
     };
-    return svg`<g transform=${`translate(${o.x} ${o.y})`} style=${ctx.onFaceplateClick ? 'cursor:pointer' : ''}
+    // Экземпляр занимает ровно область содержимого окна-значка: его верхний левый угол
+    // ставится в (x, y), пустые поля окна, в котором редактировался тип, отбрасываются.
+    const b = windowContentBounds(win);
+    const tx = o.x - (b?.x ?? 0), ty = o.y - (b?.y ?? 0);
+    return svg`<g transform=${`translate(${tx} ${ty})`} style=${ctx.onFaceplateClick ? 'cursor:pointer' : ''}
       @click=${onOpen}>${win.objects.map((c) => renderObject(c, childCtx))}</g>`;
   }
   const fn = objects.get(o.type);
