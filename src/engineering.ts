@@ -142,13 +142,21 @@ function injectStyles(): void {
   .viz-gridset-title{color:var(--text,#E2EAF1);font-weight:600;font-size:12px}
   .viz-gridset label{display:flex;align-items:center;gap:5px;color:var(--mute,#A7B8C7);font-size:12px}
   .viz-gridset input[type=number]{width:56px;padding:3px 5px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
-  .viz-props{display:flex;flex-direction:column}
-  .viz-props .viz-row{display:grid;grid-template-columns:132px 1fr;align-items:center;gap:8px;margin:6px 0;color:var(--mute,#A7B8C7)}
-  .viz-props input{width:100%;box-sizing:border-box;margin:0;padding:4px 6px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
-  .viz-props input:focus{outline:none;border-color:var(--accent,#16B8A6);box-shadow:0 0 0 2px var(--accent-bg,#12363E)}
-  .viz-props input[type=color]{width:34px;height:24px;padding:0;border:1px solid var(--line,#293C4D);background:none;flex:none}
-  .viz-props .viz-color{display:flex;align-items:center;gap:8px}
-  .viz-props .viz-color code{color:var(--mute,#A7B8C7);font-family:var(--font-mono,monospace)}
+  .viz-props{display:flex;flex-direction:column;padding:2px 0}
+  .viz-props .viz-grp{margin:0 0 5px}
+  .viz-props .viz-grp-h{display:flex;align-items:center;gap:4px;padding:3px 0 2px;margin-bottom:2px;font-size:11px;font-weight:600;color:var(--text,#E2EAF1);border-bottom:1px solid var(--line,#293C4D);cursor:pointer;user-select:none}
+  .viz-props .viz-grp-h .car{width:10px;flex:none;font-size:10px;color:var(--mute,#A7B8C7)}
+  .viz-props .viz-grp.collapsed .viz-grp-b{display:none}
+  .viz-props .viz-row{display:grid;grid-template-columns:96px 1fr;align-items:center;gap:6px;min-height:22px;margin:0;padding:1px 0;color:var(--mute,#A7B8C7);font-size:12px;line-height:1.2}
+  .viz-props .viz-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .viz-props input,.viz-props select{width:100%;box-sizing:border-box;margin:0;height:22px;padding:0 5px;font:inherit;font-size:12px;line-height:20px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
+  .viz-props select{padding-right:2px}
+  .viz-props input:focus,.viz-props select:focus{outline:none;border-color:var(--accent,#16B8A6);box-shadow:0 0 0 2px var(--accent-bg,#12363E)}
+  .viz-props input[type=color]{width:26px;height:22px;padding:0;border:1px solid var(--line,#293C4D);background:none;flex:none;cursor:pointer;border-radius:var(--r-sm,4px)}
+  .viz-props .viz-color{display:flex;align-items:center;gap:4px;min-width:0;height:22px}
+  .viz-props .viz-color input.viz-cval{flex:1;min-width:0;font-family:var(--font-mono,monospace)}
+  .viz-props .viz-pair-i{display:grid;grid-template-columns:1fr 1fr;gap:4px;min-width:0}
+  .viz-props .viz-val{color:var(--text,#E2EAF1)}
   .viz-layers{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0;padding:6px;box-sizing:border-box}
   .viz-layers-list{flex:1;min-height:0;overflow:auto;padding:0}
   .viz-lobj.dragging{opacity:.45}
@@ -189,6 +197,92 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
   let t = ((px - x1) * dx + (py - y1) * dy) / len2;
   t = Math.max(0, Math.min(1, t));
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+// ---- панель свойств: компактные поля как в TIA Portal ----
+
+/** Свёрнутые группы свойств (запоминаются между сессиями, как в TIA Portal). */
+function loadFolded(): Set<string> {
+  try { return new Set(JSON.parse(localStorage.getItem('viz.props.fold') ?? '[]') as string[]); } catch { return new Set(); }
+}
+const foldedGroups = loadFolded();
+function saveFolded(): void { try { localStorage.setItem('viz.props.fold', JSON.stringify([...foldedGroups])); } catch { /* ignore */ } }
+function toggleGroup(key: string, h: HTMLElement): void {
+  const grp = h.parentElement;
+  if (!grp) return;
+  const closed = grp.classList.toggle('collapsed');
+  if (closed) foldedGroups.add(key); else foldedGroups.delete(key);
+  const car = h.querySelector('.car');
+  if (car) car.textContent = closed ? '▸' : '▾';
+  saveFolded();
+}
+/** Группа полей с заголовком-разделителем и сворачиванием (как «Position & size» в TIA Portal). */
+function group(key: string, title: string, body: unknown, cls = ''): TemplateResult {
+  const open = !foldedGroups.has(key);
+  return html`<div class="viz-grp ${open ? '' : 'collapsed'}" data-grp=${key}>
+    <div class="viz-grp-h ${cls}" @click=${(e: Event) => toggleGroup(key, e.currentTarget as HTMLElement)}>
+      <span class="car">${open ? '▾' : '▸'}</span>${title}</div>
+    <div class="viz-grp-b">${body}</div></div>`;
+}
+
+/** hex (#rgb / #rrggbb) → «r, g, b» как в TIA Portal; null — не цвет. */
+function hexToRgb(hex: string): string | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  return `${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}`;
+}
+/** Значение поля цвета: «182, 182, 182», «#b6b6b6», «b6b6b6», «none» → hex/none; null — не разобрать. */
+function parseColorInput(raw: string): string | null {
+  const s = raw.trim();
+  if (/^none$/i.test(s)) return 'none';
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+  if (hex) {
+    let h = hex[1].toLowerCase();
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    return `#${h}`;
+  }
+  const rgb = /^(\d{1,3})\s*[,;\s]\s*(\d{1,3})\s*[,;\s]\s*(\d{1,3})$/.exec(s);
+  if (rgb) {
+    const c = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    if (c.some((n) => n > 255)) return null;
+    return `#${c.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+  }
+  return null;
+}
+/** Значение для <input type="color">: только #rrggbb. */
+function pickerColor(v: string): string {
+  const p = parseColorInput(v);
+  return p && p !== 'none' ? p : '#000000';
+}
+/** Поле цвета: образец + значение в RGB (или hex/none); принять можно и RGB, и hex. */
+function colorField(label: string, raw: unknown, fallback: string, set: (v: string) => void, hint?: string): TemplateResult {
+  const v = raw === undefined || raw === null || raw === '' ? fallback : String(raw);
+  const text = hexToRgb(v) ?? v;
+  return html`<label class="viz-row" title=${hint ?? ''}><span>${label}</span><span class="viz-color">
+    <input type="color" .value=${pickerColor(v)} @input=${(e: Event) => set((e.target as HTMLInputElement).value)}>
+    <input class="viz-cval" .value=${text} @change=${(e: Event) => {
+      const input = e.target as HTMLInputElement;
+      const p = parseColorInput(input.value);
+      if (p === null) { input.value = text; return; }
+      set(p);
+    }}>
+  </span></label>`;
+}
+/** Числовое поле. */
+function numField(label: string, raw: unknown, set: (n: number) => void, opts: { min?: number; max?: number; step?: number; hint?: string; placeholder?: string } = {}): TemplateResult {
+  return html`<label class="viz-row" title=${opts.hint ?? ''}><span>${label}</span>
+    <input type="number" min=${opts.min ?? nothing} max=${opts.max ?? nothing} step=${opts.step ?? nothing} placeholder=${opts.placeholder ?? nothing}
+      .value=${raw === undefined || raw === null ? '' : String(raw)}
+      @input=${(e: Event) => set(Number((e.target as HTMLInputElement).value))}></label>`;
+}
+/** Строка из двух числовых полей (X / Y, Ширина / Высота) — компактнее, как в TIA Portal. */
+function pairField(label: string, a: unknown, setA: (n: number) => void, b: unknown, setB: (n: number) => void, hint?: string): TemplateResult {
+  const inp = (v: unknown, set: (n: number) => void): TemplateResult => html`<input type="number" .value=${v === undefined || v === null ? '' : String(v)}
+    @input=${(e: Event) => set(Number((e.target as HTMLInputElement).value))}>`;
+  return html`<div class="viz-row viz-pair" title=${hint ?? ''}><span>${label}</span>
+    <span class="viz-pair-i">${inp(a, setA)}${inp(b, setB)}</span></div>`;
 }
 
 class ScreenEditor implements EditorInstance {
@@ -898,11 +992,8 @@ class ScreenEditor implements EditorInstance {
   properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
     if (this.sel.size > 1) {
-      const n = this.sel.size;
       return { sections: [
-        { id: 'multi', title: 'Выделение', render: (el: HTMLElement) => {
-          render(html`<div class="viz-props"><label class="viz-row"><span>Объектов выбрано</span><span>${n}</span></label></div>`, el);
-        } },
+        { id: 'multi', title: 'Выделение', render: (el: HTMLElement) => this.renderMulti(el) },
         { id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) },
       ] };
     }
@@ -913,6 +1004,7 @@ class ScreenEditor implements EditorInstance {
         { id: 'pos', title: 'Положение', render: (el: HTMLElement) => this.renderPos(el) },
       ];
       if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', render: (el: HTMLElement) => this.renderStyle(el) });
+      secs.push({ id: 'common', title: 'Общие', render: (el: HTMLElement) => this.renderGeneral(el) });
       if (o.type === 'base:button' && (o.events?.click ?? []).length) secs.push({ id: 'ev', title: 'Событие: клик', render: (el: HTMLElement) => this.renderEvent(el) });
       secs.push({ id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) });
       return { sections: secs };
@@ -953,64 +1045,162 @@ class ScreenEditor implements EditorInstance {
     </div>`;
   }
   private renderSize(el: HTMLElement): void {
-    const toPx = (v: string): number => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? n : 1; };
+    const toPx = (v: number): number => { const n = Math.round(v); return Number.isFinite(n) && n >= 1 ? n : 1; };
     const set = (key: 'width' | 'height', value: unknown): void => {
       this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
       (this.doc as unknown as Record<string, unknown>)[key] = value;
       this.revision++; this.changed();
     };
     render(html`<div class="viz-props">
-      <label class="viz-row"><span>Ширина, px</span><input type="number" min="1" .value=${String(this.doc.width)} @input=${(e: Event) => set('width', toPx((e.target as HTMLInputElement).value))}></label>
-      <label class="viz-row"><span>Высота, px</span><input type="number" min="1" .value=${String(this.doc.height)} @input=${(e: Event) => set('height', toPx((e.target as HTMLInputElement).value))}></label>
+      ${group('size:screen', 'Экран', html`<div class="viz-row"><span>Имя</span><span class="viz-val">${this.doc.name}</span></div>`)}
+      ${group('size:main', 'Размер окна', html`
+        ${pairField('Ширина / Высота, px', this.doc.width, (n) => set('width', toPx(n)), this.doc.height, (n) => set('height', toPx(n)))}
+      `)}
     </div>`, el);
   }
   private renderLook(el: HTMLElement): void {
-    const bg = String(this.doc.background ?? '#0e141a');
-    const set = (value: unknown): void => {
+    const set = (key: 'background' | 'gridColor', value: string): void => {
       this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
-      this.doc.background = value as string; this.revision++; this.changed();
+      this.doc[key] = value; this.revision++; this.changed();
     };
     render(html`<div class="viz-props">
-      <label class="viz-row"><span>Фон</span><span class="viz-color"><input type="color" .value=${bg} @input=${(e: Event) => set((e.target as HTMLInputElement).value)}><code>${bg}</code></span></label>
+      ${group('bg:screen', 'Экран', html`
+        ${colorField('Фон', this.doc.background, '#0e141a', (v) => set('background', v))}
+        ${colorField('Цвет сетки', this.doc.gridColor, '#A7B8C7', (v) => set('gridColor', v), 'Цвет точек сетки в редакторе')}
+      `)}
     </div>`, el);
   }
   private renderPos(el: HTMLElement): void {
     const o = this.doc.objects[this.primary];
     if (!o) { render(html`<div class="viz-props mute">Объект не выбран</div>`, el); return; }
+    const fp = isFaceplate(o);
+    const props = (o.props ??= {});
+    const parts: TemplateResult[] = [];
+    const size = !fp && o.width !== undefined && o.height !== undefined
+      ? pairField('Ширина / Высота', o.width, (n) => this.setField(o, 'width', n), o.height, (n) => this.setField(o, 'height', n))
+      : !fp && o.width !== undefined ? numField('Ширина', o.width, (n) => this.setField(o, 'width', n))
+      : !fp && o.height !== undefined ? numField('Высота', o.height, (n) => this.setField(o, 'height', n)) : nothing;
+    parts.push(group('pos:main', 'Положение и размер', html`
+      ${pairField('X / Y', o.x, (n) => this.setField(o, 'x', n), o.y, (n) => this.setField(o, 'y', n))}
+      ${size}
+    `));
+    if (o.type === 'base:line') {
+      const x2 = o.x + (o.width ?? 0), y2 = o.y + (o.height ?? 0);
+      parts.push(group('pos:points', 'Точки линии', html`
+        ${pairField('Начало X / Y', o.x, (n) => this.setLinePoint(o, 'start', 'x', n), o.y, (n) => this.setLinePoint(o, 'start', 'y', n))}
+        ${pairField('Конец X / Y', x2, (n) => this.setLinePoint(o, 'end', 'x', n), y2, (n) => this.setLinePoint(o, 'end', 'y', n))}
+      `));
+    }
+    if (o.type === 'base:rect') {
+      parts.push(group('pos:radius', 'Скругление углов', html`
+        ${numField('Скругление, px', props.rx ?? 0, (n) => this.setProp(props, 'rx', Math.max(0, Math.round(n))), { min: 0, step: 1, hint: 'Радиус скругления углов прямоугольника, px' })}
+      `));
+    }
+    if (!fp) {
+      parts.push(group('pos:rot', 'Поворот', html`
+        ${numField('Поворот, °', o.rotate ?? 0, (n) => this.setField(o, 'rotate', Number.isFinite(n) ? n : 0), { step: 1, hint: 'Поворот вокруг центра объекта, градусы по часовой стрелке' })}
+      `));
+    }
+    render(html`<div class="viz-props">${parts}</div>`, el);
+  }
+  /** Правка начала/конца линии: начало — (x, y), конец — (x + width, y + height). */
+  private setLinePoint(o: ScreenObject, which: 'start' | 'end', axis: 'x' | 'y', value: number): void {
+    if (!Number.isFinite(value)) return;
+    const ex = o.x + (o.width ?? 0), ey = o.y + (o.height ?? 0);
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    if (which === 'end') {
+      if (axis === 'x') o.width = value - o.x; else o.height = value - o.y;
+    } else if (axis === 'x') {
+      // начало двигается, конец остаётся на месте
+      o.x = value; o.width = ex - value;
+    } else {
+      o.y = value; o.height = ey - value;
+    }
+    this.revision++; this.changed();
+  }
+  private renderGeneral(el: HTMLElement): void {
+    const o = this.doc.objects[this.primary];
+    if (!o) { render(html`<div class="viz-props mute">Объект не выбран</div>`, el); return; }
     render(html`<div class="viz-props">
-      <label class="viz-row"><span>Имя</span><input .value=${o.name} @input=${(e: Event) => this.setField(o, 'name', (e.target as HTMLInputElement).value)}></label>
-      <label class="viz-row"><span>X</span><input type="number" .value=${String(o.x)} @input=${(e: Event) => this.setField(o, 'x', Number((e.target as HTMLInputElement).value))}></label>
-      <label class="viz-row"><span>Y</span><input type="number" .value=${String(o.y)} @input=${(e: Event) => this.setField(o, 'y', Number((e.target as HTMLInputElement).value))}></label>
-      ${o.width !== undefined && !isFaceplate(o) ? html`<label class="viz-row"><span>Ширина</span><input type="number" .value=${String(o.width)} @input=${(e: Event) => this.setField(o, 'width', Number((e.target as HTMLInputElement).value))}></label>` : html``}
-      ${o.height !== undefined && !isFaceplate(o) ? html`<label class="viz-row"><span>Высота</span><input type="number" .value=${String(o.height)} @input=${(e: Event) => this.setField(o, 'height', Number((e.target as HTMLInputElement).value))}></label>` : html``}
+      ${group('common:main', 'Общие', html`
+        <label class="viz-row"><span>Имя</span><input .value=${o.name} @input=${(e: Event) => this.setField(o, 'name', (e.target as HTMLInputElement).value)}></label>
+        <label class="viz-row" title="Показывается при наведении в операторской"><span>Подсказка</span><input .value=${o.tooltip ?? ''} @input=${(e: Event) => this.setTooltip(o, (e.target as HTMLInputElement).value)}></label>
+      `)}
     </div>`, el);
+  }
+  private setTooltip(o: ScreenObject, value: string): void {
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    if (value) o.tooltip = value; else delete o.tooltip;
+    this.revision++; this.changed();
   }
   private renderStyle(el: HTMLElement): void {
     const o = this.doc.objects[this.primary];
     if (!o) { render(html``, el); return; }
     const props = (o.props ??= {});
     const spec = typeOf(o.type)?.props ?? [];
-    render(html`<div class="viz-props">${o.type.startsWith('faceplate:') ? (() => {
+    const blocks: TemplateResult[] = [];
+    if (o.type.startsWith('faceplate:')) {
       const type = getFaceplate(o.type.slice('faceplate:'.length));
-      return html`<div class="viz-tgroup-title">Привязки переменных</div>
-        ${(type?.variables ?? []).map((v) => {
-          const tags = [...this.tagTypes].filter(([, dt]) => dt === v.dataType).map(([n]) => n);
-          return html`<label class="viz-row"><span>${v.name} (${v.dataType})</span>
-            <select .value=${String(o.bindings?.[v.name] ?? '')} @change=${(e: Event) => this.setBinding(o, v.name, (e.target as HTMLSelectElement).value)}>
-              <option value="">— не выбран —</option>
-              ${tags.map((t) => html`<option value=${t}>${t}</option>`)}
+      const rows = (type?.variables ?? []).map((v) => {
+        const tags = [...this.tagTypes].filter(([, dt]) => dt === v.dataType).map(([n]) => n);
+        const cur = String(o.bindings?.[v.name] ?? '');
+        return html`<label class="viz-row"><span>${v.name} (${v.dataType})</span>
+          <select @change=${(e: Event) => this.setBinding(o, v.name, (e.target as HTMLSelectElement).value)}>
+            <option value="" ?selected=${cur === ''}>— не выбран —</option>
+            ${tags.map((t) => html`<option value=${t} ?selected=${cur === t}>${t}</option>`)}
+          </select></label>`;
+      });
+      blocks.push(group('look:bind', 'Привязки переменных', rows, 'viz-tgroup-title'));
+    }
+    // свойства типа, сгруппированные как в TIA Portal: «Заливка», «Контур», «Линия»
+    const grouped = new Map<string, typeof spec>();
+    for (const s of spec) {
+      const list = grouped.get(s.group ?? '') ?? [];
+      list.push(s); grouped.set(s.group ?? '', list);
+    }
+    for (const [g, list] of grouped) {
+      const body = list.map((s) => {
+        const cur = props[s.key];
+        if (s.kind === 'color') return colorField(s.label, cur, '#808080', (v) => this.setProp(props, s.key, v), s.hint);
+        if (s.kind === 'number') return numField(s.label, cur ?? s.def ?? 0, (n) => this.setProp(props, s.key, Number.isFinite(n) ? n : 0), { min: s.min, max: s.max, step: s.step ?? 1, hint: s.hint });
+        if (s.kind === 'select') {
+          const v = String(cur ?? s.options?.[0]?.value ?? '');
+          return html`<label class="viz-row" title=${s.hint ?? ''}><span>${s.label}</span>
+            <select @change=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLSelectElement).value)}>
+              ${(s.options ?? []).map((op) => html`<option value=${op.value} ?selected=${v === op.value}>${op.label}</option>`)}
             </select></label>`;
-        })}`;
-    })() : nothing}
-    ${spec.map((s) => {
-      const cur = props[s.key];
-      if (s.kind === 'color') {
-        const v = String(cur ?? '#808080');
-        return html`<label class="viz-row"><span>${s.label}</span><span class="viz-color"><input type="color" .value=${v} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}><code>${v}</code></span></label>`;
-      }
-      if (s.kind === 'number') return html`<label class="viz-row"><span>${s.label}</span><input type="number" .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, Number((e.target as HTMLInputElement).value))}></label>`;
-      return html`<label class="viz-row"><span>${s.label}</span><input .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}></label>`;
-    })}</div>`, el);
+        }
+        return html`<label class="viz-row" title=${s.hint ?? ''}><span>${s.label}</span><input .value=${String(cur ?? '')} @input=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).value)}></label>`;
+      });
+      blocks.push(group(`look:${g || 'props'}`, g || 'Свойства', body));
+    }
+    render(html`<div class="viz-props">${blocks}</div>`, el);
+  }
+  private renderMulti(el: HTMLElement): void {
+    const objs = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]).filter((o): o is ScreenObject => !!o);
+    const shift = (axis: 'x' | 'y', n: number): void => {
+      if (!Number.isFinite(n) || n === 0) return;
+      this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+      for (const o of objs) { if (axis === 'x') o.x += n; else o.y += n; this.clampToScreen(o); }
+      this.revision++; this.changed();
+    };
+    const setAll = (key: string, value: unknown): void => {
+      const targets = objs.filter((o) => (typeOf(o.type)?.props ?? []).some((s) => s.key === key));
+      if (!targets.length) return;
+      this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+      for (const o of targets) (o.props ??= {})[key] = value;
+      this.revision++; this.changed();
+    };
+    const has = (key: string): boolean => objs.some((o) => (typeOf(o.type)?.props ?? []).some((s) => s.key === key));
+    render(html`<div class="viz-props">
+      ${group('multi:main', 'Выделение', html`
+        <div class="viz-row"><span>Объектов выбрано</span><span class="viz-val">${objs.length}</span></div>
+        ${numField('Сдвиг X', '', (n) => shift('x', Math.round(n)), { step: 1, placeholder: '0', hint: 'Сдвинуть выделенные объекты по X, px' })}
+        ${numField('Сдвиг Y', '', (n) => shift('y', Math.round(n)), { step: 1, placeholder: '0', hint: 'Сдвинуть выделенные объекты по Y, px' })}
+        ${has('fill') ? colorField('Фон', undefined, '#808080', (v) => setAll('fill', v), 'Общий цвет заливки выделенных объектов') : nothing}
+        ${has('strokeWidth') ? numField('Толщина контура', '', (n) => setAll('strokeWidth', Math.max(0, n)), { min: 0, max: 50, step: 1, placeholder: '—', hint: 'Общая толщина контура выделенных объектов' }) : nothing}
+      `)}
+    </div>`, el);
   }
   private renderLevel(el: HTMLElement): void {
     const objs = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]).filter((o): o is ScreenObject => !!o);
@@ -1018,10 +1208,11 @@ class ScreenEditor implements EditorInstance {
     const cur = objs[0].level;
     const same = objs.every((o) => o.level === cur);
     render(html`<div class="viz-props">
-      <label class="viz-row" title="0 — доступно всем"><span>Требуемый уровень доступа</span>
-        <input type="number" min="0" max="1000" step="1" placeholder="0" .value=${same && cur !== undefined ? String(cur) : ''}
-          @input=${(e: Event) => this.setLevel(objs, (e.target as HTMLInputElement).value)}></label>
-      <div class="viz-hint">0 — доступно всем</div>
+      ${group('access:main', 'Уровень доступа', html`
+        <label class="viz-row" title="0 — доступно всем"><span>Требуемый уровень</span>
+          <input type="number" min="0" max="1000" step="1" placeholder="0" .value=${same && cur !== undefined ? String(cur) : ''}
+            @input=${(e: Event) => this.setLevel(objs, (e.target as HTMLInputElement).value)}></label>
+      `)}
     </div>`, el);
   }
   private setLevel(objs: ScreenObject[], raw: string): void {

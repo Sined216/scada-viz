@@ -25,6 +25,8 @@ export interface ScreenObject {
   bindings?: PropertyBindings;
   /** Требуемый уровень доступа (как в WinCC): целое 0…1000; 0 или нет поля — доступно всем. */
   level?: number;
+  /** Подсказка при наведении в операторской (как Tooltip в TIA Portal). */
+  tooltip?: string;
 }
 
 /** Требуется ли для объекта уровень выше текущего уровня пользователя. */
@@ -44,6 +46,8 @@ export interface ScreenModel {
   width: number;
   height: number;
   background?: string;
+  /** Цвет точек сетки редактора (как в TIA Portal); нет поля — цвет темы. */
+  gridColor?: string;
   objects: ScreenObject[];
 }
 
@@ -91,7 +95,37 @@ export interface TagSource {
   write(path: string, value: unknown): void | Promise<unknown>;
 }
 
-export interface PropSpec { key: string; label: string; kind: 'text' | 'number' | 'color' }
+export interface PropOption { value: string; label: string }
+export interface PropSpec {
+  key: string;
+  label: string;
+  kind: 'text' | 'number' | 'color' | 'select';
+  /** Варианты для kind: 'select'. */
+  options?: PropOption[];
+  min?: number;
+  max?: number;
+  step?: number;
+  /** Значение по умолчанию, если свойства ещё нет в объекте. */
+  def?: number;
+  /** Группа свойств в панели (как «Заливка», «Контур», «Линия» в TIA Portal). */
+  group?: string;
+  /** Подсказка поля (title), чтобы не занимать место в панели. */
+  hint?: string;
+}
+
+/** Стили линии/контура (SVG stroke-dasharray). */
+export const STROKE_STYLES: PropOption[] = [
+  { value: 'solid', label: 'Сплошная' },
+  { value: 'dash', label: 'Пунктир' },
+  { value: 'dot', label: 'Точки' },
+  { value: 'dashdot', label: 'Штрих-пунктир' },
+];
+/** Окончания линии (SVG stroke-linecap), как «Line ends» в TIA Portal. */
+export const LINE_CAPS: PropOption[] = [
+  { value: 'butt', label: 'Срез' },
+  { value: 'round', label: 'Скругление' },
+  { value: 'square', label: 'Выступ' },
+];
 export interface ObjectType {
   type: string;
   label: string;
@@ -103,14 +137,34 @@ export interface ObjectType {
 export const OBJECT_TYPES: ObjectType[] = [
   { type: 'base:text', label: 'Текст', defaults: () => ({ name: 'text1', type: 'base:text', x: 40, y: 40, props: { text: 'Текст', fill: '#e6e6e6', size: 16 } }),
     props: [{ key: 'text', label: 'Текст', kind: 'text' }, { key: 'fill', label: 'Цвет', kind: 'color' }, { key: 'size', label: 'Размер', kind: 'number' }] },
-  { type: 'base:rect', label: 'Прямоугольник', defaults: () => ({ name: 'rect1', type: 'base:rect', x: 40, y: 40, width: 100, height: 60, props: { fill: '#1e2a36', stroke: '#4a90d9', strokeWidth: 1 } }),
-    props: [{ key: 'fill', label: 'Заливка', kind: 'color' }, { key: 'stroke', label: 'Контур', kind: 'color' }] },
-  { type: 'base:ellipse', label: 'Эллипс', defaults: () => ({ name: 'ell1', type: 'base:ellipse', x: 40, y: 40, width: 40, height: 40, props: { fill: '#808080', stroke: '#000' } }),
-    props: [{ key: 'fill', label: 'Заливка', kind: 'color' }, { key: 'stroke', label: 'Контур', kind: 'color' }] },
-  { type: 'base:line', label: 'Линия', defaults: () => ({ name: 'line1', type: 'base:line', x: 40, y: 40, width: 100, height: 0, props: { stroke: '#888', strokeWidth: 2 } }),
-    props: [{ key: 'stroke', label: 'Цвет', kind: 'color' }] },
-  { type: 'base:circle', label: 'Круг', defaults: () => ({ name: 'circ1', type: 'base:circle', x: 40, y: 40, width: 40, height: 40, props: { fill: '#808080', stroke: '#000' } }),
-    props: [{ key: 'fill', label: 'Заливка', kind: 'color' }, { key: 'stroke', label: 'Контур', kind: 'color' }] },
+  { type: 'base:rect', label: 'Прямоугольник', defaults: () => ({ name: 'rect1', type: 'base:rect', x: 40, y: 40, width: 100, height: 60, props: { fill: '#1e2a36', stroke: '#4a90d9', strokeWidth: 1, strokeStyle: 'solid' } }),
+    props: [
+      { key: 'fill', label: 'Фон', kind: 'color', group: 'Заливка' },
+      { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Контур' },
+      { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 1, group: 'Контур' },
+      { key: 'strokeStyle', label: 'Стиль', kind: 'select', options: STROKE_STYLES, group: 'Контур' },
+    ] },
+  { type: 'base:ellipse', label: 'Эллипс', defaults: () => ({ name: 'ell1', type: 'base:ellipse', x: 40, y: 40, width: 40, height: 40, props: { fill: '#808080', stroke: '#000', strokeWidth: 1, strokeStyle: 'solid' } }),
+    props: [
+      { key: 'fill', label: 'Фон', kind: 'color', group: 'Заливка' },
+      { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Контур' },
+      { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 1, group: 'Контур' },
+      { key: 'strokeStyle', label: 'Стиль', kind: 'select', options: STROKE_STYLES, group: 'Контур' },
+    ] },
+  { type: 'base:line', label: 'Линия', defaults: () => ({ name: 'line1', type: 'base:line', x: 40, y: 40, width: 100, height: 0, props: { stroke: '#888', strokeWidth: 2, strokeStyle: 'solid', linecap: 'butt' } }),
+    props: [
+      { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Линия' },
+      { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 2, group: 'Линия' },
+      { key: 'strokeStyle', label: 'Стиль', kind: 'select', options: STROKE_STYLES, group: 'Линия' },
+      { key: 'linecap', label: 'Окончание', kind: 'select', options: LINE_CAPS, group: 'Линия' },
+    ] },
+  { type: 'base:circle', label: 'Круг', defaults: () => ({ name: 'circ1', type: 'base:circle', x: 40, y: 40, width: 40, height: 40, props: { fill: '#808080', stroke: '#000', strokeWidth: 1, strokeStyle: 'solid' } }),
+    props: [
+      { key: 'fill', label: 'Фон', kind: 'color', group: 'Заливка' },
+      { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Контур' },
+      { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 1, group: 'Контур' },
+      { key: 'strokeStyle', label: 'Стиль', kind: 'select', options: STROKE_STYLES, group: 'Контур' },
+    ] },
   { type: 'base:image', label: 'Изображение', defaults: () => ({ name: 'img1', type: 'base:image', x: 40, y: 40, width: 80, height: 60, props: { src: '', stroke: '#4a5a6a' } }),
     props: [{ key: 'src', label: 'Файл/URL', kind: 'text' }] },
   { type: 'base:value', label: 'Значение', defaults: () => ({ name: 'val1', type: 'base:value', x: 40, y: 40, props: { source: '', format: '%.1f', unit: '', size: 18 } }),
@@ -120,7 +174,12 @@ export const OBJECT_TYPES: ObjectType[] = [
   { type: 'base:gauge', label: 'Индикатор', defaults: () => ({ name: 'gauge1', type: 'base:gauge', x: 40, y: 40, width: 80, height: 60, props: { source: '', min: 0, max: 100, fill: '#2E8B57' } }),
     props: [{ key: 'source', label: 'Тег', kind: 'text' }, { key: 'min', label: 'Мин', kind: 'number' }, { key: 'max', label: 'Макс', kind: 'number' }] },
   { type: 'base:button', label: 'Кнопка', defaults: () => ({ name: 'btn1', type: 'base:button', x: 40, y: 40, width: 110, height: 30, props: { text: 'Кнопка', fill: '#2b3a4a' }, events: { click: [{ action: 'setTag', tag: '', value: 1 }] } }),
-    props: [{ key: 'text', label: 'Текст', kind: 'text' }, { key: 'fill', label: 'Цвет', kind: 'color' }] },
+    props: [
+      { key: 'text', label: 'Текст', kind: 'text' },
+      { key: 'fill', label: 'Фон', kind: 'color', group: 'Заливка' },
+      { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Контур' },
+      { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 1, group: 'Контур' },
+    ] },
 ];
 /** Дополнительные типы объектов, которые регистрирует каталог faceplate. */
 let extraObjectTypes: ObjectType[] = [];

@@ -8,6 +8,7 @@
     "width": { "type": "number", "minimum": 1 },
     "height": { "type": "number", "minimum": 1 },
     "background": { "type": "string" },
+    "gridColor": { "type": "string" },
     "objects": {
       "type": "array",
       "items": {
@@ -21,6 +22,7 @@
           "width": { "type": "number" },
           "height": { "type": "number" },
           "rotate": { "type": "number" },
+          "tooltip": { "type": "string" },
           "level": { "type": "integer", "minimum": 0, "maximum": 1000 },
           "props": { "type": "object", "additionalProperties": true },
           "dynamics": {

@@ -60,6 +60,9 @@ function prop(o: ScreenObject, name: string, ctx: Ctx): unknown {
 }
 
 const num = (v: unknown, d = 0): number => (typeof v === 'number' ? v : d);
+// Стиль линии/контура → SVG stroke-dasharray (solid — сплошная).
+const DASH: Record<string, string> = { dash: '6 4', dot: '1 3', dashdot: '6 3 1 3' };
+const dash = (o: ScreenObject, ctx: Ctx): string => DASH[String(prop(o, 'strokeStyle', ctx) ?? 'solid')] ?? 'none';
 
 // ---- каталог объектов: тип → SVG-фрагмент ----
 type RenderFn = (o: ScreenObject, ctx: Ctx) => TemplateResult;
@@ -71,21 +74,23 @@ def('base:text', (o, ctx) => svg`<text x="0" y="0" dominant-baseline="text-befor
 
 def('base:rect', (o, ctx) => svg`<rect x="0" y="0" width=${o.width ?? 0} height=${o.height ?? 0}
   rx=${num(prop(o, 'rx', ctx))} fill=${String(prop(o, 'fill', ctx) ?? '#333')}
-  stroke=${String(prop(o, 'stroke', ctx) ?? 'none')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></rect>`);
+  stroke=${String(prop(o, 'stroke', ctx) ?? 'none')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}
+  stroke-dasharray=${dash(o, ctx)}></rect>`);
 
 def('base:ellipse', (o, ctx) => svg`<ellipse cx=${(o.width ?? 0) / 2} cy=${(o.height ?? 0) / 2}
   rx=${(o.width ?? 0) / 2} ry=${(o.height ?? 0) / 2}
   fill=${String(prop(o, 'fill', ctx) ?? '#333')} stroke=${String(prop(o, 'stroke', ctx) ?? 'none')}
-  stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></ellipse>`);
+  stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)} stroke-dasharray=${dash(o, ctx)}></ellipse>`);
 
 def('base:line', (o, ctx) => svg`<line x1="0" y1="0" x2=${o.width ?? 0} y2=${o.height ?? 0}
-  stroke=${String(prop(o, 'stroke', ctx) ?? '#888')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></line>`);
+  stroke=${String(prop(o, 'stroke', ctx) ?? '#888')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}
+  stroke-dasharray=${dash(o, ctx)} stroke-linecap=${String(prop(o, 'linecap', ctx) ?? 'butt')}></line>`);
 
 def('base:circle', (o, ctx) => {
   const w = o.width ?? 40, h = o.height ?? 40;
   return svg`<circle cx=${w / 2} cy=${h / 2} r=${Math.min(w, h) / 2}
     fill=${String(prop(o, 'fill', ctx) ?? '#333')} stroke=${String(prop(o, 'stroke', ctx) ?? 'none')}
-    stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></circle>`;
+    stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)} stroke-dasharray=${dash(o, ctx)}></circle>`;
 });
 
 def('base:image', (o, ctx) => {
@@ -145,7 +150,7 @@ def('base:button', (o, ctx) => {
     else run();
   };
   return svg`<g @click=${onClick} style="cursor:pointer">
-    <rect x="0" y="0" width=${w} height=${h} rx="4" fill=${String(prop(o, 'fill', ctx) ?? '#2b3a4a')} stroke="#4a5a6a" stroke-width="1"></rect>
+    <rect x="0" y="0" width=${w} height=${h} rx="4" fill=${String(prop(o, 'fill', ctx) ?? '#2b3a4a')} stroke=${String(prop(o, 'stroke', ctx) ?? '#4a5a6a')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></rect>
     <text x=${w / 2} y=${h / 2 + 5} text-anchor="middle" fill="#e6e6e6" font-size="13" font-family="Segoe UI, sans-serif">${String(prop(o, 'text', ctx) ?? '')}</text>
   </g>`;
 });
@@ -193,14 +198,16 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
     // ставится в (x, y), пустые поля окна, в котором редактировался тип, отбрасываются.
     const b = windowContentBounds(win);
     const tx = o.x - (b?.x ?? 0), ty = o.y - (b?.y ?? 0);
+    const tip = o.tooltip ? svg`<title>${o.tooltip}</title>` : svg``;
     return svg`<g transform=${`translate(${tx} ${ty})`} style=${ctx.onFaceplateClick ? 'cursor:pointer' : ''}
-      @click=${onOpen}>${win.objects.map((c) => renderObject(c, childCtx))}</g>`;
+      @click=${onOpen}>${tip}${win.objects.map((c) => renderObject(c, childCtx))}</g>`;
   }
   const fn = objects.get(o.type);
   if (!fn) return svg``;
   const rot = o.rotate ?? 0;
   const cx = (o.width ?? 0) / 2, cy = (o.height ?? 0) / 2;
-  return svg`<g transform=${`translate(${o.x} ${o.y})${rot ? ` rotate(${rot} ${cx} ${cy})` : ''}`}>${fn(o, ctx)}</g>`;
+  const tip = o.tooltip ? svg`<title>${o.tooltip}</title>` : svg``;
+  return svg`<g transform=${`translate(${o.x} ${o.y})${rot ? ` rotate(${rot} ${cx} ${cy})` : ''}`}>${tip}${fn(o, ctx)}</g>`;
 }
 
 /** Все абсолютные пути тегов, на которые ссылается набор объектов. */
@@ -300,7 +307,7 @@ export class ScadaScreen extends LitElement {
     return svg`<svg viewBox="0 0 ${m.width} ${m.height}" width="100%" height="100%"
       preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
-      ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style="fill:var(--mute,#A7B8C7);opacity:.5"/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
+      ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style=${`fill:${m.gridColor ?? 'var(--mute,#A7B8C7)'};opacity:.5`}/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
       ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, undefined, undefined, this.onFaceplateClick, this.level ?? 0, this.onNeedLevel)))}
     </svg>`;
   }
