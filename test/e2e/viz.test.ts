@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Browser, Page } from 'playwright';
 import { createProject, launch, notesModule, openPage, repoRoot, simModule, startStation, type Station } from './harness.js';
+import { objectSize } from '../../src/bounds.js';
 
 const vizModule = repoRoot;
 // Версия модуля — из манифеста, а не литералом: подъём версии не должен ломать браузерные тесты.
@@ -483,7 +484,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await rightClickObject(objects()[1]);
     await page.waitForSelector('.viz-ctx[data-menu="object"]', { timeout: 3000 });
     const acts = await page.locator('.viz-ctx .viz-ctx-item').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.act));
-    assert.deepEqual(acts, ['front', 'up', 'down', 'back', 'delete'], 'пункты меню объекта: порядок слоя и удаление');
+    assert.deepEqual(acts, ['front', 'up', 'down', 'back', 'toFaceplate', 'delete'], 'пункты меню объекта: порядок слоя, faceplate из выделения и удаление');
     assert.match(await page.locator('.viz-ctx').innerText(), new RegExp(secondName), 'в заголовке меню — имя объекта под курсором');
     await page.click('.viz-ctx [data-act="delete"]');
     for (let i = 0; i < 40 && objects().length > 1; i++) await page.waitForTimeout(100);
@@ -596,6 +597,94 @@ describe('viz в Engineering', { concurrency: false }, () => {
       w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height')),
     }));
     assert.deepEqual(frame2, { w: 60, h: 40 }, 'клик по содержимому выделяет экземпляр по его габаритам');
+    await ctx.close();
+  });
+
+  it('T057: выделение нескольких объектов → faceplate из выделения: тип в библиотеке, экземпляр вместо объектов', async () => {
+    const { page, ctx } = await openVizProject(browser, st, 'Виз-T057');
+    await page.waitForSelector('#lib-panel-body .viz-tool', { timeout: 5000 });
+    const objects = (): any[] => { try { return (JSON.parse(st.draft('Виз-T057', 'modules/viz/screens/main.json') ?? '{}') as any).objects ?? []; } catch { return []; } };
+    const pt = async (sx: number, sy: number): Promise<[number, number]> => {
+      const box = (await page.locator('.pane:not(.hidden) .viz-overlay').boundingBox())!;
+      const docW = 1280, docH = 720;
+      const scale = Math.min(box.width / docW, box.height / docH);
+      const ox = (box.width - docW * scale) / 2, oy = (box.height - docH * scale) / 2;
+      return [box.x + ox + sx * scale, box.y + oy + sy * scale];
+    };
+    // прямоугольник (40,40, 100×60) и значение, сдвинутое вправо и привязанное к тегу
+    await page.click('#lib-panel-body .viz-tool[title="Прямоугольник"]');
+    await page.click('#lib-panel-body .viz-tool[title="Значение"]');
+    for (let i = 0; i < 40 && objects().length < 2; i++) await page.waitForTimeout(100);
+    assert.equal(objects().length, 2, 'на экране прямоугольник и значение');
+    await page.locator('#props-body .viz-props input[type=number]').nth(0).fill('200');
+    await page.locator('#props-body .viz-props input[type=number]').nth(1).fill('40');
+    await page.click('#props .pnav .pn:has-text("Внешний вид")');
+    const tagInput = page.locator('#props-body .viz-row:has(span:text-is("Тег")) input');
+    await tagInput.waitFor({ timeout: 5000 });
+    await tagInput.fill('Tank.Level');
+    for (let i = 0; i < 40; i++) {
+      const o = objects()[1];
+      if (o?.x === 200 && o?.props?.source === 'Tank.Level') break;
+      await page.waitForTimeout(100);
+    }
+    assert.equal(objects()[1].props.source, 'Tank.Level', 'значение привязано к тегу Tank.Level');
+    // выделяем оба: клик по прямоугольнику, Shift+клик по значению
+    await page.mouse.click(...(await pt(90, 70)));
+    await page.keyboard.down('Shift');
+    await page.mouse.click(...(await pt(240, 48)));
+    await page.keyboard.up('Shift');
+    await page.waitForSelector('#props .pnav .pn:has-text("Выделение")', { timeout: 5000 });
+    assert.match(await page.locator('#props-body').innerText(), /Объектов выбрано\s*2/, 'выделено два объекта');
+    // правая кнопка по одному из выделенных — меню с пунктом «Создать faceplate из выделения…»
+    await page.mouse.click(...(await pt(90, 70)), { button: 'right' });
+    await page.waitForSelector('.viz-ctx[data-menu="object"] [data-act="toFaceplate"]', { timeout: 3000 });
+    assert.match(await page.locator('.viz-ctx').innerText(), /выбрано объектов: 2/, 'меню для нескольких объектов');
+    await page.click('.viz-ctx [data-act="toFaceplate"]');
+    await page.waitForSelector('#dialog [data-field=name]', { timeout: 5000 });
+    await page.fill('#dialog [data-field=name]', 'GroupFP');
+    await page.click('#dialog [data-btn=ok]');
+    for (let i = 0; i < 60; i++) {
+      const o = objects();
+      if (o.length === 1 && o[0].type === 'faceplate:GroupFP') break;
+      await page.waitForTimeout(100);
+    }
+    const rest = objects();
+    assert.equal(rest.length, 1, 'выделенные объекты заменены одним экземпляром');
+    const inst = rest[0];
+    assert.equal(inst.type, 'faceplate:GroupFP');
+    assert.deepEqual([inst.x, inst.y], [40, 40], 'экземпляр стоит в левом верхнем углу габарита выделения');
+    assert.deepEqual(inst.bindings, { Level: 'Tank.Level' }, 'экземпляр привязан к тому же тегу');
+    // тип записан в библиотеку проекта (черновик) и зеркало
+    const draftLib = join(st.dir, 'data/projects', 'Виз-T057/draft/library/faceplate/GroupFP.json');
+    const draftMirror = join(st.dir, 'data/projects', 'Виз-T057/draft/modules/viz/faceplates/GroupFP.json');
+    for (let i = 0; i < 40 && !(existsSync(draftLib) && existsSync(draftMirror)); i++) await page.waitForTimeout(100);
+    assert.ok(existsSync(draftLib) && existsSync(draftMirror), 'тип в черновике библиотеки и в зеркале модуля');
+    const lib = JSON.parse(readFileSync(draftLib, 'utf8')) as any;
+    assert.equal(lib.kind, 'faceplate');
+    const type = lib.payload;
+    assert.equal(type.name, 'GroupFP');
+    assert.deepEqual(type.variables.map((v: any) => [v.name, v.dataType, v.comment]), [['Level', 'String', 'Tank.Level']]);
+    const win = type.windows[0];
+    assert.equal(win.kind, 'icon');
+    assert.deepEqual(win.objects.map((o: any) => [o.type, o.x, o.y]), [['base:rect', 0, 0], ['base:value', 160, 0]], 'объекты сдвинуты к габариту окна-значка');
+    assert.equal(win.objects[1].props.source, 'Level', 'внутри типа значение берёт внутреннюю переменную');
+    assert.equal(win.height, 60, 'высота окна-значка — по габариту содержимого');
+    const textW = objectSize({ name: 'v', type: 'base:value', x: 200, y: 40, props: { source: 'Tank.Level', format: '%.1f', unit: '', size: 18 } }).w;
+    assert.equal(win.width, Math.ceil(200 + textW - 40), 'ширина окна-значка — по габариту содержимого');
+    // рамка выделения нового экземпляра — по содержимому окна-значка
+    // (текст значения внутри типа показывает внутреннюю переменную, её оценка ширины короче пути тега)
+    await page.waitForSelector('.pane:not(.hidden) .viz-overlay rect:not([data-handle])', { timeout: 5000 });
+    const frame = await page.locator('.pane:not(.hidden) .viz-overlay rect:not([data-handle])').first().evaluate((r) => ({
+      x: Number(r.getAttribute('x')), y: Number(r.getAttribute('y')), w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height')),
+    }));
+    const innerW = objectSize({ name: 'v', type: 'base:value', x: 160, y: 0, props: { source: 'Level', format: '%.1f', unit: '', size: 18 } }).w;
+    assert.deepEqual(frame, { x: 40, y: 40, w: 160 + innerW, h: 60 }, 'экземпляр занимает ровно габарит содержимого окна-значка');
+    // «Сохранить» переносит тип и экран в рабочую папку проекта
+    await page.keyboard.press('Control+s');
+    const workLib = join(st.dir, 'data/projects', 'Виз-T057/work/library/faceplate/GroupFP.json');
+    for (let i = 0; i < 40 && !existsSync(workLib); i++) await page.waitForTimeout(100);
+    assert.ok(existsSync(workLib), 'после сохранения тип лежит в библиотеке проекта');
+    assert.equal((JSON.parse(st.work('Виз-T057', 'modules/viz/screens/main.json')) as any).objects[0].type, 'faceplate:GroupFP');
     await ctx.close();
   });
 });

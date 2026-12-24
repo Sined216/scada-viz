@@ -20,6 +20,7 @@ function makeProject(): string {
   const tags = JSON.parse(readFileSync(tagsPath, 'utf8'));
   tags.tags.push({ name: 'AccessTag', dataType: 'Real', connection: null, initial: 0 });
   tags.tags.push({ name: 'AccessMode', dataType: 'DInt', connection: null, initial: 0 });
+  tags.tags.push({ name: 'NestVal', dataType: 'Real', connection: null, initial: 42 });
   writeFileSync(tagsPath, JSON.stringify(tags, null, 2));
   writeFileSync(join(dir, 'users.json'), JSON.stringify({ users: [
     { name: 'oper', role: 'operator' },
@@ -55,6 +56,35 @@ function makeProject(): string {
     objects: [{ name: 'fp_crop', type: 'faceplate:Compact', x: 300, y: 40, bindings: { v: 'AccessTag' } }],
   };
   writeFileSync(join(dir, 'modules/viz/screens/crop.json'), JSON.stringify(cropScreen, null, 2));
+  // вложенный faceplate: экземпляр Inner внутри Outer привязан к переменной внешнего типа
+  // (так выглядит тип, собранный из выделения, если в выделение попал существующий экземпляр)
+  const inner = {
+    name: 'Inner', formatVersion: 2, version: 1,
+    variables: [{ name: 'v', dataType: 'Real', default: 0 }],
+    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 120, height: 60, objects: [
+      { name: 'txt', type: 'base:value', x: 0, y: 0, width: 120, height: 24, props: { source: 'v', format: '%.1f', unit: '', size: 18 } },
+      { name: 'btn', type: 'base:button', x: 0, y: 30, width: 80, height: 24, props: { text: 'Плюс' },
+        events: { click: [{ action: 'setTag', tag: 'v', value: 43 }] } },
+    ] }],
+  };
+  const outer = {
+    name: 'Outer', formatVersion: 2, version: 1,
+    variables: [{ name: 'level', dataType: 'Real', default: 0 }],
+    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 140, height: 80, objects: [
+      { name: 'inner', type: 'faceplate:Inner', x: 10, y: 10, bindings: { v: 'level' } },
+    ] }],
+  };
+  for (const t of [inner, outer]) {
+    writeFileSync(join(dir, `modules/viz/faceplates/${t.name}.json`), JSON.stringify(t, null, 2));
+    writeFileSync(join(dir, `library/faceplate/${t.name}.json`), JSON.stringify({
+      kind: 'faceplate', name: t.name, version: 1, comment: `Faceplate ${t.name}`, payload: t, requires: [],
+    }, null, 2));
+  }
+  const nestedScreen = {
+    name: 'Вложенный', width: 640, height: 360,
+    objects: [{ name: 'fp_nested', type: 'faceplate:Outer', x: 100, y: 80, bindings: { level: 'NestVal' } }],
+  };
+  writeFileSync(join(dir, 'modules/viz/screens/nested.json'), JSON.stringify(nestedScreen, null, 2));
   // кнопка окна управления faceplate требует уровень 50 (правка копии в каталоге теста, не demo-данных)
   const fpPath = join(dir, 'modules/viz/faceplates/AnalogOutput.json');
   const fp = JSON.parse(readFileSync(fpPath, 'utf8'));
@@ -231,6 +261,39 @@ describe('окно оператора viz: требуемый уровень д�
       for (const [k, want] of Object.entries({ x: 300, y: 40, w: 60, h: 40 })) {
         assert.ok(Math.abs((box as any)[k] - want) < 0.01, `${k}: ${(box as any)[k]} ≈ ${want} (пустые поля окна-значка не занимают экран)`);
       }
+    } finally { await ctx.close(); }
+  });
+
+  it('вложенный faceplate: переменная внешнего типа доходит до тега и принимает запись', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
+      await login(page, 'oper');
+      await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
+      await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'nested'), undefined, { timeout: 10000 });
+      await page.selectOption('#screenList', 'nested');
+      await page.click('#openBtn');
+      await page.waitForSelector('#canvas scada-screen');
+      const shown = (): Promise<boolean> => page.evaluate(() => {
+        const host = document.querySelector('#canvas scada-screen') as any;
+        return [...(host?.shadowRoot?.querySelectorAll('text') ?? [])].some((t: Element) => (t.textContent ?? '').includes('42.0'));
+      });
+      for (let i = 0; i < 100 && !(await shown()); i++) await page.waitForTimeout(50);
+      assert.equal(await shown(), true, 'значение тега NestVal показано через переменные Outer → Inner');
+      // кнопка внутри Inner пишет в свою переменную v → level (Outer) → тег NestVal
+      await page.locator('#canvas').getByText('Плюс', { exact: true }).click();
+      await waitTag(rt, 'NestVal', 43);
+      let updated = false;
+      for (let i = 0; i < 100 && !updated; i++) {
+        updated = await page.evaluate(() => {
+          const host = document.querySelector('#canvas scada-screen') as any;
+          return [...(host?.shadowRoot?.querySelectorAll('text') ?? [])].some((t: Element) => (t.textContent ?? '').includes('43.0'));
+        });
+        if (!updated) await page.waitForTimeout(50);
+      }
+      assert.equal(updated, true, 'запись из вложенного экземпляра дошла до тега и отрисована');
     } finally { await ctx.close(); }
   });
 });

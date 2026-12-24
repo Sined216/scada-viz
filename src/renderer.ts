@@ -175,7 +175,14 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
     const bindings = (o.bindings ?? {}) as InstanceBindings;
     const win = faceplateWindow(name, 'icon');
     if (!win) return faceplateDiagnostic(`У типа «${name}» нет окна`, o);
-    const childCtx = makeCtx(ctx.tags, '', ctx.onWriteError, resolveVars(type, bindings, ctx.tags), bindings, ctx.onFaceplateClick, ctx.level, ctx.onNeedLevel);
+    // Вложенный экземпляр видит переменные внешнего типа: его привязки могут ссылаться на них
+    // (faceplate, собранный из выделения, переносит теги в переменные и внутри вложенных экземпляров).
+    const nestedTags: TagSource = {
+      get: (p) => { const v = ctx.get(p); return v === undefined ? undefined : { v, q: ctx.qual(p), t: 0 }; },
+      subscribe: () => () => {},
+      write: (p, value) => ctx.write(p, value),
+    };
+    const childCtx = makeCtx(nestedTags, '', ctx.onWriteError, resolveVars(type, bindings, nestedTags), bindings, ctx.onFaceplateClick, ctx.level, ctx.onNeedLevel);
     const onOpen = (e: Event): void => {
       e.stopPropagation();
       const run = (): void => ctx.onFaceplateClick?.(name, bindings);

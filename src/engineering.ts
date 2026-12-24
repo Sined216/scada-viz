@@ -1,13 +1,14 @@
 // Клиентская часть модуля viz в Engineering: узел «Экраны», редактор «Экран» (холст),
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
-import { SHELL_VERSION, type Activate, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
+import { SHELL_VERSION, type Activate, type DialogAnswer, type DialogSpec, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
 import { setObjectLevel, typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, validateFaceplate } from './validate.js';
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
 import { emptyType, emptyWindow } from './faceplate-editor.js';
 import { faceplateLibraryKind, exportFaceplate } from './library-kind.js';
 import { objectSize } from './bounds.js';
+import { groupIntoFaceplate } from './group-faceplate.js';
 import './renderer.js'; // регистрация <scada-screen>
 
 const MODULE_ID = 'viz';
@@ -63,6 +64,7 @@ const gridState: GridSettings = loadGrid();
 function saveGrid(): void { try { localStorage.setItem('viz.grid', JSON.stringify(gridState)); } catch { /* ignore */ } }
 
 const iconTrash = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5h9M6 4.5v-2h4v2M4.5 4.5l.5 9h6l.5-9"/></svg>`;
+const iconFaceplate = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/><path d="M5.5 5.5h5v5h-5z"/></svg>`;
 const iconGrid = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v12H2zM8 2v12M2 8h12"/></svg>`;
 const iconZoomIn = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
 const iconZoomOut = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>`;
@@ -204,6 +206,8 @@ class ScreenEditor implements EditorInstance {
   protected readonly onFaceplateSaved = (): void => {
     void loadFaceplateCatalog(this.ctx).then(() => { this.paint(); this.ctx.propsChanged(); });
   };
+  /** Диалог оболочки (имя нового типа faceplate); назначает модуль при открытии вкладки. */
+  dialog: ((spec: DialogSpec) => Promise<DialogAnswer>) | null = null;
   /** Типы тегов проекта — для фильтрации тегов при привязке экземпляра faceplate. */
   private tagTypes = new Map<string, string>();
   private dragging = false;
@@ -377,6 +381,59 @@ class ScreenEditor implements EditorInstance {
     if (!this.sel.size) return;
     this.commit(() => { this.doc.objects = this.doc.objects.filter((_, i) => !this.sel.has(i)); this.sel.clear(); });
   }
+  /** Создать тип faceplate из выделенных объектов и заменить их экземпляром, привязанным к тем же тегам. */
+  async createFaceplateFromSelection(): Promise<void> {
+    const indices = [...this.sel].sort((a, b) => a - b).filter((i) => !!this.doc.objects[i]);
+    if (!indices.length) return;
+    const fail = (text: string): void => { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text }); };
+    let names: string[] = [];
+    try {
+      const files = await this.ctx.project.list(LIBRARY_PREFIX, { draft: true });
+      names = files.filter((f) => f.path.startsWith(LIBRARY_PREFIX) && f.path.endsWith('.json'))
+        .map((f) => f.path.slice(LIBRARY_PREFIX.length, -'.json'.length));
+    } catch { /* список не получен — имя всё равно проверит запись */ }
+    let n = 1;
+    while (names.includes(`faceplate${n}`)) n++;
+    const answer = await this.dialog?.({
+      title: 'Создать faceplate из выделения',
+      text: `Объектов в выделении: ${indices.length}. Их ссылки на теги станут внутренними переменными типа.`,
+      fields: [{ id: 'name', label: 'Имя типа', value: `faceplate${n}` }],
+      buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }],
+    });
+    if (answer?.button !== 'ok') return;
+    const name = (answer.values.name ?? '').trim();
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) { fail(`недопустимое имя типа: «${name}»`); return; }
+    if (names.includes(name)) { fail(`тип faceplate «${name}» уже есть в библиотеке проекта`); return; }
+    const objects = indices.map((i) => this.doc.objects[i]);
+    let group: ReturnType<typeof groupIntoFaceplate>;
+    try {
+      group = groupIntoFaceplate(name, objects, this.tagTypes);
+    } catch (e) { fail(e instanceof Error ? e.message : String(e)); return; }
+    const { type, instance } = group;
+    const bad = validateFaceplate(type).filter((m) => m.level === 'error');
+    if (bad.length) { fail(`новый тип не проходит проверку: ${bad[0].message}`); return; }
+    try {
+      await this.ctx.project.draft(`${LIBRARY_PREFIX}${name}.json`, JSON.stringify(wrapFaceplate(type), null, 2) + '\n');
+      await this.ctx.project.draft(`${FACEPLATES_PREFIX}${name}.json`, JSON.stringify(type, null, 2) + '\n');
+    } catch (e) { fail(e instanceof Error ? e.message : String(e)); return; }
+    upsertCatalog([type]);
+    window.dispatchEvent(new CustomEvent('viz-faceplate-saved', { detail: { name, version: type.version } }));
+    const at = indices[indices.length - 1];
+    const layer = layerOf(objects[objects.length - 1]);
+    this.commit(() => {
+      const chosen = new Set(objects);
+      let nm = name;
+      for (let k = 2; this.doc.objects.some((o) => o.name === nm); k++) nm = `${name}${k}`;
+      instance.name = nm;
+      instance.layer = layer;
+      const rest = this.doc.objects.filter((o) => !chosen.has(o));
+      const pos = this.doc.objects.slice(0, at).filter((o) => !chosen.has(o)).length;
+      rest.splice(pos, 0, instance);
+      this.doc.objects = rest;
+      this.sel = new Set([pos]);
+    });
+    this.ctx.messages.post({ level: 'info', source: 'Визуализация', text: `создан faceplate «${name}»: объектов ${objects.length}, переменных ${type.variables.length}` });
+  }
   /** Порядок отображения внутри слоя: выделенные — в начало/конец своего слоя. */
   reorder(mode: 'front' | 'back'): void {
     if (!this.sel.size) return;
@@ -474,6 +531,8 @@ class ScreenEditor implements EditorInstance {
       <button class="viz-ctx-item" data-act="back" title="Поместить под остальные объекты своего слоя"
         @click=${() => { this.reorder('back'); this.closeContextMenu(); }}>${iconBack}<span>На задний план слоя</span></button>
       <div class="viz-ctx-sep"></div>
+      ${this.dialog ? html`<button class="viz-ctx-item" data-act="toFaceplate" title="Собрать выделенные объекты в новый тип faceplate и заменить их экземпляром"
+        @click=${() => { this.closeContextMenu(); void this.createFaceplateFromSelection(); }}>${iconFaceplate}<span>Создать faceplate из выделения…</span></button>` : nothing}
       <button class="viz-ctx-item" data-act="delete" title="Удалить выбранное"
         @click=${() => { this.removeSelected(); this.closeContextMenu(); }}>${iconTrash}<span>Удалить</span></button>
     `);
@@ -1497,6 +1556,7 @@ export const activate: Activate = (shell: Shell): void => {
   shell.editors.register('screen', { open: async (ctx: EditorContext) => {
     const ed = await new ScreenEditor(ctx, ctx.object.id).init();
     ed.libraryDrop = makeLibraryDrop(ed, ctx);
+    ed.dialog = shell.dialog ?? null;
     return ed;
   } });
   /** Где используется тип faceplate: экраны проекта и другие типы (их окна) — рабочая папка и черновик. */
