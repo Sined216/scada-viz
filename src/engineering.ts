@@ -84,6 +84,7 @@ const layerOf = (o: ScreenObject): number => Math.max(0, Math.min(LAYER_COUNT - 
 const layerRank = (layer: number): number => LAYER_COUNT - 1 - layer;
 
 function cursorOf(id: string): string {
+  if (id === 'p1' || id === 'p2') return 'crosshair';
   if (id === 'n' || id === 's') return 'ns-resize';
   if (id === 'e' || id === 'w') return 'ew-resize';
   if (id === 'nw' || id === 'se') return 'nwse-resize';
@@ -782,7 +783,10 @@ class ScreenEditor implements EditorInstance {
       const { w, h } = bbox(o);
       const p0 = this.toSvg(e);
       this.resizing = handle;
-      this.resizeStart = { x: p0.x, y: p0.y, ox: o.x, oy: o.y, ow: o.width ?? w, oh: o.height ?? h };
+      // для концов линии в ow/oh храним координаты конца (x2, y2), в ox/oy — начала
+      this.resizeStart = (handle === 'p1' || handle === 'p2')
+        ? { x: p0.x, y: p0.y, ox: o.x, oy: o.y, ow: o.x + (o.width ?? 0), oh: o.y + (o.height ?? 0) }
+        : { x: p0.x, y: p0.y, ox: o.x, oy: o.y, ow: o.width ?? w, oh: o.height ?? h };
       this.dragBefore = JSON.stringify(this.doc);
       window.addEventListener('mousemove', this.onMove);
       window.addEventListener('mouseup', this.onUp);
@@ -818,6 +822,18 @@ class ScreenEditor implements EditorInstance {
     if (this.marquee) {
       const p = this.toSvg(e);
       this.marquee.x2 = p.x; this.marquee.y2 = p.y;
+      this.revision++;
+      this.paint();
+      return;
+    }
+    if ((this.resizing === 'p1' || this.resizing === 'p2') && this.primary >= 0) {
+      const o = this.doc.objects[this.primary];
+      const p = this.toSvg(e);
+      const px = Math.min(Math.max(this.snapVal(p.x), 0), this.doc.width);
+      const py = Math.min(Math.max(this.snapVal(p.y), 0), this.doc.height);
+      const { ox, oy, ow, oh } = this.resizeStart; // ox/oy — начало, ow/oh — конец линии
+      if (this.resizing === 'p1') { o.x = px; o.y = py; o.width = ow - px; o.height = oh - py; }
+      else { o.width = px - ox; o.height = py - oy; }
       this.revision++;
       this.paint();
       return;
@@ -916,6 +932,12 @@ class ScreenEditor implements EditorInstance {
           ['s', o.x + w / 2, o.y + h], ['sw', o.x, o.y + h], ['w', o.x, o.y + h / 2],
         ];
         frames.push(...hs.map(([id, hx, hy]) => svg`<rect data-handle=${id} x=${hx - 3.5} y=${hy - 3.5} width="7" height="7" rx="1" style=${`fill:var(--accent);stroke:var(--panel2,#1D2C3B);cursor:${cursorOf(id)}`} stroke-width="1"></rect>`));
+      }
+      // концы линии: отдельные маркеры, тянутся каждый за своё начало/конец
+      if (o && !this.hiddenLayers.has(layerOf(o)) && o.type === 'base:line') {
+        const x2 = o.x + (o.width ?? 0), y2 = o.y + (o.height ?? 0);
+        const pts: Array<[string, number, number]> = [['p1', o.x, o.y], ['p2', x2, y2]];
+        frames.push(...pts.map(([id, hx, hy]) => svg`<circle data-handle=${id} cx=${hx} cy=${hy} r="4.5" style=${`fill:var(--accent);stroke:var(--panel2,#1D2C3B);cursor:${cursorOf(id)}`} stroke-width="1"></circle>`));
       }
     }
     if (this.marquee) {

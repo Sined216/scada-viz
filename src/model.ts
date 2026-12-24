@@ -119,11 +119,21 @@ export const STROKE_STYLES: PropOption[] = [
   { value: 'dot', label: 'Точки' },
   { value: 'dashdot', label: 'Штрих-пунктир' },
 ];
-/** Окончания линии (SVG stroke-linecap), как «Line ends» в TIA Portal. */
+/** Кончик линии (SVG stroke-linecap). */
 export const LINE_CAPS: PropOption[] = [
   { value: 'butt', label: 'Срез' },
   { value: 'round', label: 'Скругление' },
   { value: 'square', label: 'Выступ' },
+];
+/** Окончания линии: начало/конец («Line ends» в TIA Portal). */
+export const LINE_ENDS: PropOption[] = [
+  { value: 'none', label: 'По умолчанию' },
+  { value: 'arrow', label: 'Стрелка' },
+];
+/** Форма наконечника стрелки. */
+export const LINE_END_SHAPES: PropOption[] = [
+  { value: 'filled', label: 'Залитая' },
+  { value: 'open', label: 'Открытая' },
 ];
 export interface ObjectType {
   type: string;
@@ -150,12 +160,15 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 1, group: 'Контур' },
       { key: 'strokeStyle', label: 'Стиль', kind: 'select', options: STROKE_STYLES, group: 'Контур' },
     ] },
-  { type: 'base:line', label: 'Линия', defaults: () => ({ name: 'line1', type: 'base:line', x: 40, y: 40, width: 100, height: 0, props: { stroke: '#888', strokeWidth: 2, strokeStyle: 'solid', linecap: 'butt' } }),
+  { type: 'base:line', label: 'Линия', defaults: () => ({ name: 'line1', type: 'base:line', x: 40, y: 40, width: 100, height: 0, props: { stroke: '#888', strokeWidth: 2, strokeStyle: 'solid', linecap: 'butt', lineStart: 'none', lineEnd: 'none', endShape: 'filled' } }),
     props: [
       { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Линия' },
       { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 2, group: 'Линия' },
       { key: 'strokeStyle', label: 'Стиль', kind: 'select', options: STROKE_STYLES, group: 'Линия' },
-      { key: 'linecap', label: 'Окончание', kind: 'select', options: LINE_CAPS, group: 'Линия' },
+      { key: 'linecap', label: 'Кончик', kind: 'select', options: LINE_CAPS, group: 'Линия' },
+      { key: 'lineStart', label: 'Начало', kind: 'select', options: LINE_ENDS, group: 'Окончания линии' },
+      { key: 'lineEnd', label: 'Конец', kind: 'select', options: LINE_ENDS, group: 'Окончания линии' },
+      { key: 'endShape', label: 'Форма', kind: 'select', options: LINE_END_SHAPES, group: 'Окончания линии' },
     ] },
   { type: 'base:circle', label: 'Круг', defaults: () => ({ name: 'circ1', type: 'base:circle', x: 40, y: 40, width: 40, height: 40, props: { fill: '#808080', stroke: '#000', strokeWidth: 1, strokeStyle: 'solid' } }),
     props: [

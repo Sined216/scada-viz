@@ -82,9 +82,37 @@ def('base:ellipse', (o, ctx) => svg`<ellipse cx=${(o.width ?? 0) / 2} cy=${(o.he
   fill=${String(prop(o, 'fill', ctx) ?? '#333')} stroke=${String(prop(o, 'stroke', ctx) ?? 'none')}
   stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)} stroke-dasharray=${dash(o, ctx)}></ellipse>`);
 
-def('base:line', (o, ctx) => svg`<line x1="0" y1="0" x2=${o.width ?? 0} y2=${o.height ?? 0}
-  stroke=${String(prop(o, 'stroke', ctx) ?? '#888')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}
-  stroke-dasharray=${dash(o, ctx)} stroke-linecap=${String(prop(o, 'linecap', ctx) ?? 'butt')}></line>`);
+// Наконечник линии (стрелка): filled — залитый треугольник, open — открытая «галочка».
+function lineEndMark(w: number, h: number, at: 'start' | 'end', shape: string, color: string, sw: number): TemplateResult {
+  const len = Math.hypot(w, h);
+  if (!len) return svg``;
+  const ux = w / len, uy = h / len;
+  const L = 6 + sw * 2.2, hw = 2.5 + sw;
+  const s = at === 'end' ? 1 : -1;
+  const ex = at === 'end' ? w : 0, ey = at === 'end' ? h : 0;
+  const bx = ex - s * ux * L, by = ey - s * uy * L;
+  const px = -uy * hw, py = ux * hw;
+  if (shape === 'open') {
+    return svg`<path d=${`M ${bx + px} ${by + py} L ${ex} ${ey} L ${bx - px} ${by - py}`} fill="none" stroke=${color}
+      stroke-width=${sw} stroke-linecap="round" stroke-linejoin="round"></path>`;
+  }
+  return svg`<path d=${`M ${ex} ${ey} L ${bx + px} ${by + py} L ${bx - px} ${by - py} Z`} fill=${color} stroke=${color}
+    stroke-width=${Math.max(0.5, sw * 0.3)} stroke-linejoin="round"></path>`;
+}
+
+def('base:line', (o, ctx) => {
+  const w = o.width ?? 0, h = o.height ?? 0;
+  const color = String(prop(o, 'stroke', ctx) ?? '#888');
+  const sw = num(prop(o, 'strokeWidth', ctx), 1);
+  const start = String(prop(o, 'lineStart', ctx) ?? 'none');
+  const end = String(prop(o, 'lineEnd', ctx) ?? 'none');
+  const shape = String(prop(o, 'endShape', ctx) ?? 'filled');
+  return svg`<line x1="0" y1="0" x2=${w} y2=${h}
+    stroke=${color} stroke-width=${sw}
+    stroke-dasharray=${dash(o, ctx)} stroke-linecap=${String(prop(o, 'linecap', ctx) ?? 'butt')}></line>${
+    start !== 'none' ? lineEndMark(w, h, 'start', shape, color, sw) : svg``}${
+    end !== 'none' ? lineEndMark(w, h, 'end', shape, color, sw) : svg``}`;
+});
 
 def('base:circle', (o, ctx) => {
   const w = o.width ?? 40, h = o.height ?? 40;
