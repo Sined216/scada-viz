@@ -1,7 +1,7 @@
 {
   "id": "viz",
   "name": "Визуализация",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "target": [
     "runtime",
     "engineering"
