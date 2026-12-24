@@ -653,7 +653,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     const inst = rest[0];
     assert.equal(inst.type, 'faceplate:GroupFP');
     assert.deepEqual([inst.x, inst.y], [40, 40], 'экземпляр стоит в левом верхнем углу габарита выделения');
-    assert.deepEqual(inst.bindings, { Level: 'Tank.Level' }, 'экземпляр привязан к тому же тегу');
+    assert.equal(inst.bindings, undefined, 'экземпляр без привязок к тегам');
     // тип записан в библиотеку проекта (черновик) и зеркало
     const draftLib = join(st.dir, 'data/projects', 'Виз-T057/draft/library/faceplate/GroupFP.json');
     const draftMirror = join(st.dir, 'data/projects', 'Виз-T057/draft/modules/viz/faceplates/GroupFP.json');
@@ -663,21 +663,21 @@ describe('viz в Engineering', { concurrency: false }, () => {
     assert.equal(lib.kind, 'faceplate');
     const type = lib.payload;
     assert.equal(type.name, 'GroupFP');
-    assert.deepEqual(type.variables.map((v: any) => [v.name, v.dataType, v.comment]), [['Level', 'String', 'Tank.Level']]);
+    assert.deepEqual(type.variables.map((v: any) => [v.name, v.dataType]), [['value', 'String']], 'переменных нет — одна пустая');
     const win = type.windows[0];
     assert.equal(win.kind, 'icon');
     assert.deepEqual(win.objects.map((o: any) => [o.type, o.x, o.y]), [['base:rect', 0, 0], ['base:value', 160, 0]], 'объекты сдвинуты к габариту окна-значка');
-    assert.equal(win.objects[1].props.source, 'Level', 'внутри типа значение берёт внутреннюю переменную');
+    assert.equal('source' in (win.objects[1].props ?? {}), false, 'ссылка на тег удалена из значения');
+    assert.deepEqual(win.objects[1].props, { format: '%.1f', unit: '', size: 18 }, 'остальные свойства значения на месте');
     assert.equal(win.height, 60, 'высота окна-значка — по габариту содержимого');
     const textW = objectSize({ name: 'v', type: 'base:value', x: 200, y: 40, props: { source: 'Tank.Level', format: '%.1f', unit: '', size: 18 } }).w;
-    assert.equal(win.width, Math.ceil(200 + textW - 40), 'ширина окна-значка — по габариту содержимого');
-    // рамка выделения нового экземпляра — по содержимому окна-значка
-    // (текст значения внутри типа показывает внутреннюю переменную, её оценка ширины короче пути тега)
+    assert.equal(win.width, Math.ceil(200 + textW - 40), 'ширина окна-значка — по габариту выделения');
+    // рамка выделения нового экземпляра — по содержимому окна-значка (без тега текст пуст, ширина оценки меньше)
     await page.waitForSelector('.pane:not(.hidden) .viz-overlay rect:not([data-handle])', { timeout: 5000 });
     const frame = await page.locator('.pane:not(.hidden) .viz-overlay rect:not([data-handle])').first().evaluate((r) => ({
       x: Number(r.getAttribute('x')), y: Number(r.getAttribute('y')), w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height')),
     }));
-    const innerW = objectSize({ name: 'v', type: 'base:value', x: 160, y: 0, props: { source: 'Level', format: '%.1f', unit: '', size: 18 } }).w;
+    const innerW = objectSize({ name: 'v', type: 'base:value', x: 160, y: 0, props: { source: '', format: '%.1f', unit: '', size: 18 } }).w;
     assert.deepEqual(frame, { x: 40, y: 40, w: 160 + innerW, h: 60 }, 'экземпляр занимает ровно габарит содержимого окна-значка');
     // «Сохранить» переносит тип и экран в рабочую папку проекта
     await page.keyboard.press('Control+s');

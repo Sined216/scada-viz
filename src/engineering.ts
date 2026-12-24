@@ -381,7 +381,7 @@ class ScreenEditor implements EditorInstance {
     if (!this.sel.size) return;
     this.commit(() => { this.doc.objects = this.doc.objects.filter((_, i) => !this.sel.has(i)); this.sel.clear(); });
   }
-  /** Создать тип faceplate из выделенных объектов и заменить их экземпляром, привязанным к тем же тегам. */
+  /** Создать тип faceplate из выделенных объектов и заменить их экземпляром; ссылки на теги удаляются. */
   async createFaceplateFromSelection(): Promise<void> {
     const indices = [...this.sel].sort((a, b) => a - b).filter((i) => !!this.doc.objects[i]);
     if (!indices.length) return;
@@ -396,7 +396,7 @@ class ScreenEditor implements EditorInstance {
     while (names.includes(`faceplate${n}`)) n++;
     const answer = await this.dialog?.({
       title: 'Создать faceplate из выделения',
-      text: `Объектов в выделении: ${indices.length}. Их ссылки на теги станут внутренними переменными типа.`,
+      text: `Объектов в выделении: ${indices.length}. Ссылки на теги (свойства, динамика, запись по клику) будут удалены.`,
       fields: [{ id: 'name', label: 'Имя типа', value: `faceplate${n}` }],
       buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }],
     });
@@ -407,7 +407,7 @@ class ScreenEditor implements EditorInstance {
     const objects = indices.map((i) => this.doc.objects[i]);
     let group: ReturnType<typeof groupIntoFaceplate>;
     try {
-      group = groupIntoFaceplate(name, objects, this.tagTypes);
+      group = groupIntoFaceplate(name, objects);
     } catch (e) { fail(e instanceof Error ? e.message : String(e)); return; }
     const { type, instance } = group;
     const bad = validateFaceplate(type).filter((m) => m.level === 'error');
@@ -432,7 +432,7 @@ class ScreenEditor implements EditorInstance {
       this.doc.objects = rest;
       this.sel = new Set([pos]);
     });
-    this.ctx.messages.post({ level: 'info', source: 'Визуализация', text: `создан faceplate «${name}»: объектов ${objects.length}, переменных ${type.variables.length}` });
+    this.ctx.messages.post({ level: 'info', source: 'Визуализация', text: `создан faceplate «${name}»: объектов ${objects.length}, ссылки на теги удалены` });
   }
   /** Порядок отображения внутри слоя: выделенные — в начало/конец своего слоя. */
   reorder(mode: 'front' | 'back'): void {
