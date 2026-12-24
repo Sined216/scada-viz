@@ -204,10 +204,8 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
   }
   const fn = objects.get(o.type);
   if (!fn) return svg``;
-  const rot = o.rotate ?? 0;
-  const cx = (o.width ?? 0) / 2, cy = (o.height ?? 0) / 2;
   const tip = o.tooltip ? svg`<title>${o.tooltip}</title>` : svg``;
-  return svg`<g transform=${`translate(${o.x} ${o.y})${rot ? ` rotate(${rot} ${cx} ${cy})` : ''}`}>${tip}${fn(o, ctx)}</g>`;
+  return svg`<g transform=${`translate(${o.x} ${o.y})`}>${tip}${fn(o, ctx)}</g>`;
 }
 
 /** Все абсолютные пути тегов, на которые ссылается набор объектов. */

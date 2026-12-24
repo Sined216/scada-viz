@@ -147,15 +147,17 @@ function injectStyles(): void {
   .viz-props .viz-grp-h{display:flex;align-items:center;gap:4px;padding:3px 0 2px;margin-bottom:2px;font-size:11px;font-weight:600;color:var(--text,#E2EAF1);border-bottom:1px solid var(--line,#293C4D);cursor:pointer;user-select:none}
   .viz-props .viz-grp-h .car{width:10px;flex:none;font-size:10px;color:var(--mute,#A7B8C7)}
   .viz-props .viz-grp.collapsed .viz-grp-b{display:none}
-  .viz-props .viz-row{display:grid;grid-template-columns:96px 1fr;align-items:center;gap:6px;min-height:22px;margin:0;padding:1px 0;color:var(--mute,#A7B8C7);font-size:12px;line-height:1.2}
-  .viz-props .viz-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .viz-props .viz-row{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:5px;min-height:22px;margin:0;padding:1px 0;color:var(--mute,#A7B8C7);font-size:12px;line-height:1.2}
+  .viz-props .viz-row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+  .viz-props .viz-row>span:first-child::after{content:':'}
   .viz-props input,.viz-props select{width:100%;box-sizing:border-box;margin:0;height:22px;padding:0 5px;font:inherit;font-size:12px;line-height:20px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
-  .viz-props select{padding-right:2px}
+  .viz-props input[type=number]{width:64px;flex:none;text-align:left}
+  .viz-props select{width:150px;max-width:100%;padding-right:2px}
   .viz-props input:focus,.viz-props select:focus{outline:none;border-color:var(--accent,#16B8A6);box-shadow:0 0 0 2px var(--accent-bg,#12363E)}
   .viz-props input[type=color]{width:26px;height:22px;padding:0;border:1px solid var(--line,#293C4D);background:none;flex:none;cursor:pointer;border-radius:var(--r-sm,4px)}
-  .viz-props .viz-color{display:flex;align-items:center;gap:4px;min-width:0;height:22px}
+  .viz-props .viz-color{display:flex;align-items:center;gap:4px;min-width:0;height:22px;width:150px;max-width:100%}
   .viz-props .viz-color input.viz-cval{flex:1;min-width:0;font-family:var(--font-mono,monospace)}
-  .viz-props .viz-pair-i{display:grid;grid-template-columns:1fr 1fr;gap:4px;min-width:0}
+  .viz-props .viz-pair-i{display:flex;gap:4px;min-width:0}
   .viz-props .viz-val{color:var(--text,#E2EAF1)}
   .viz-layers{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0;padding:6px;box-sizing:border-box}
   .viz-layers-list{flex:1;min-height:0;overflow:auto;padding:0}
@@ -1054,7 +1056,7 @@ class ScreenEditor implements EditorInstance {
     render(html`<div class="viz-props">
       ${group('size:screen', 'Экран', html`<div class="viz-row"><span>Имя</span><span class="viz-val">${this.doc.name}</span></div>`)}
       ${group('size:main', 'Размер окна', html`
-        ${pairField('Ширина / Высота, px', this.doc.width, (n) => set('width', toPx(n)), this.doc.height, (n) => set('height', toPx(n)))}
+        ${pairField('Ширина/Высота, px', this.doc.width, (n) => set('width', toPx(n)), this.doc.height, (n) => set('height', toPx(n)))}
       `)}
     </div>`, el);
   }
@@ -1077,28 +1079,23 @@ class ScreenEditor implements EditorInstance {
     const props = (o.props ??= {});
     const parts: TemplateResult[] = [];
     const size = !fp && o.width !== undefined && o.height !== undefined
-      ? pairField('Ширина / Высота', o.width, (n) => this.setField(o, 'width', n), o.height, (n) => this.setField(o, 'height', n))
+      ? pairField('Ширина/Высота', o.width, (n) => this.setField(o, 'width', n), o.height, (n) => this.setField(o, 'height', n))
       : !fp && o.width !== undefined ? numField('Ширина', o.width, (n) => this.setField(o, 'width', n))
       : !fp && o.height !== undefined ? numField('Высота', o.height, (n) => this.setField(o, 'height', n)) : nothing;
     parts.push(group('pos:main', 'Положение и размер', html`
-      ${pairField('X / Y', o.x, (n) => this.setField(o, 'x', n), o.y, (n) => this.setField(o, 'y', n))}
+      ${pairField('X/Y', o.x, (n) => this.setField(o, 'x', n), o.y, (n) => this.setField(o, 'y', n))}
       ${size}
     `));
     if (o.type === 'base:line') {
       const x2 = o.x + (o.width ?? 0), y2 = o.y + (o.height ?? 0);
       parts.push(group('pos:points', 'Точки линии', html`
-        ${pairField('Начало X / Y', o.x, (n) => this.setLinePoint(o, 'start', 'x', n), o.y, (n) => this.setLinePoint(o, 'start', 'y', n))}
-        ${pairField('Конец X / Y', x2, (n) => this.setLinePoint(o, 'end', 'x', n), y2, (n) => this.setLinePoint(o, 'end', 'y', n))}
+        ${pairField('Начало X/Y', o.x, (n) => this.setLinePoint(o, 'start', 'x', n), o.y, (n) => this.setLinePoint(o, 'start', 'y', n))}
+        ${pairField('Конец X/Y', x2, (n) => this.setLinePoint(o, 'end', 'x', n), y2, (n) => this.setLinePoint(o, 'end', 'y', n))}
       `));
     }
     if (o.type === 'base:rect') {
       parts.push(group('pos:radius', 'Скругление углов', html`
         ${numField('Скругление, px', props.rx ?? 0, (n) => this.setProp(props, 'rx', Math.max(0, Math.round(n))), { min: 0, step: 1, hint: 'Радиус скругления углов прямоугольника, px' })}
-      `));
-    }
-    if (!fp) {
-      parts.push(group('pos:rot', 'Поворот', html`
-        ${numField('Поворот, °', o.rotate ?? 0, (n) => this.setField(o, 'rotate', Number.isFinite(n) ? n : 0), { step: 1, hint: 'Поворот вокруг центра объекта, градусы по часовой стрелке' })}
       `));
     }
     render(html`<div class="viz-props">${parts}</div>`, el);
