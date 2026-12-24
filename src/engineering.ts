@@ -1302,6 +1302,11 @@ class ScreenEditor implements EditorInstance {
   }
   private setProp(props: Record<string, unknown>, key: string, value: unknown): void {
     this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    // текст: снятие «Подгонять под текст» фиксирует текущий размер, рамка не прыгает
+    if (key === 'fit' && value === false) {
+      const o = this.doc.objects.find((x) => x.props === props);
+      if (o && o.type === 'base:text') { const { w, h } = bbox(o); o.width = w; o.height = h; }
+    }
     props[key] = value; this.revision++; this.changed();
   }
 }

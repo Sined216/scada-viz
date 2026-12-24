@@ -1,3 +1,4 @@
+import { measureLineInk } from './measure.js';
 // Габариты объектов на холсте. Экземпляр faceplate занимает на экране ровно область
 // содержимого своего окна-значка: пустые поля окна, в котором тип редактировался, в размер не входят.
 import { faceplateWindow, getFaceplate } from './faceplates.js';
@@ -8,13 +9,13 @@ export interface Rect { x: number; y: number; w: number; h: number }
 /** Предел вложенности faceplate-экземпляров при подсчёте габаритов (защита от циклов). */
 const MAX_DEPTH = 8;
 
-/** Габариты текста без DOM: ширина по числу символов, высота по строкам (та же оценка — в рендерере). */
-export function textBox(text: string, size: number, bold = false): { w: number; h: number } {
+/** Габариты текста: ширина «чернил» измеряется (canvas в браузере, иначе оценка), высота — по строкам.
+ *  left — x точки начала строки при выравнивании по левому краю (поля по 2 px). */
+export function textBox(text: string, size: number, bold = false, font = 'Segoe UI', italic = false): { w: number; h: number; left: number } {
   const lines = String(text ?? '').split('\n');
-  const k = bold ? 0.6 : 0.56;
-  const w = Math.max(1, ...lines.map((l) => l.length)) * size * k + 4;
+  const ink = measureLineInk(text, font, size, bold, italic);
   const h = lines.length * size * 1.3 + 2;
-  return { w: Math.ceil(w), h: Math.ceil(h) };
+  return { w: ink.w + 4, h: Math.ceil(h), left: ink.left + 2 };
 }
 
 /** Размер объекта без учёта его позиции (x, y). */
@@ -31,7 +32,7 @@ export function objectSize(o: ScreenObject, depth = 0): { w: number; h: number }
   if (o.type === 'base:text') {
     // «Подгонять под текст» (fit) — размер объекта по содержимому; выключено — по width/height.
     const fit = o.props?.fit !== false;
-    if (fit || (o.width === undefined && o.height === undefined)) return textBox(String(o.props?.text ?? ''), Number(o.props?.size ?? 16), Boolean(o.props?.bold));
+    if (fit || (o.width === undefined && o.height === undefined)) return textBox(String(o.props?.text ?? ''), Number(o.props?.size ?? 16), Boolean(o.props?.bold), String(o.props?.font ?? 'Segoe UI'), Boolean(o.props?.italic));
     return { w: o.width ?? 20, h: o.height ?? 20 };
   }
   if (o.type === 'base:value') {

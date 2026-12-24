@@ -5,6 +5,7 @@ import { LitElement, svg, type TemplateResult } from 'lit';
 import { evalBindingExpression } from './expr.js';
 import { faceplateWindow, getFaceplate } from './faceplates.js';
 import { textBox, windowContentBounds } from './bounds.js';
+import { setTextMeasurer } from './measure.js';
 import type { Action, Dynamics, FaceplateType, InstanceBindings, ScreenModel, ScreenObject, TagSource } from './model.js';
 import { needLevel } from './model.js';
 
@@ -69,13 +70,30 @@ type RenderFn = (o: ScreenObject, ctx: Ctx) => TemplateResult;
 const objects = new Map<string, RenderFn>();
 function def(type: string, fn: RenderFn): void { objects.set(type, fn); }
 
+// Ширина текста по canvas: рамка выделения и рендер совпадают с нарисованными буквами.
+if (typeof document !== 'undefined') {
+  const mc = document.createElement('canvas').getContext('2d');
+  if (mc) setTextMeasurer((text, font, size, bold, italic) => {
+    mc.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px "${font}", sans-serif`;
+    let w = 1, left = 0;
+    for (const l of String(text ?? '').split('\n')) {
+      const m = mc.measureText(l);
+      w = Math.max(w, m.actualBoundingBoxLeft + m.actualBoundingBoxRight);
+      left = Math.max(left, m.actualBoundingBoxLeft);
+    }
+    return { w, left };
+  });
+}
+
 def('base:text', (o, ctx) => {
   const text = String(prop(o, 'text', ctx) ?? '');
   const size = num(prop(o, 'size', ctx), 16);
   const bold = Boolean(prop(o, 'bold', ctx));
   const italic = Boolean(prop(o, 'italic', ctx));
   const fit = prop(o, 'fit', ctx) !== false;
-  const { w, h } = fit ? textBox(text, size, bold) : { w: o.width ?? 0, h: o.height ?? 0 };
+  const font = String(prop(o, 'font', ctx) ?? 'Segoe UI');
+  const box = fit ? textBox(text, size, bold, font, italic) : { w: o.width ?? 0, h: o.height ?? 0, left: 2 };
+  const { w, h, left } = box;
   const fill = String(prop(o, 'fill', ctx) ?? '#e6e6e6');
   const bg = String(prop(o, 'bg', ctx) ?? '#ffffff');
   const solid = String(prop(o, 'fillPattern', ctx) ?? 'transparent') === 'solid';
@@ -84,8 +102,7 @@ def('base:text', (o, ctx) => {
   const rx = num(prop(o, 'rx', ctx), 0);
   const alignH = String(prop(o, 'alignH', ctx) ?? 'left');
   const alignV = String(prop(o, 'alignV', ctx) ?? 'middle');
-  const font = String(prop(o, 'font', ctx) ?? 'Segoe UI');
-  const x = alignH === 'center' ? w / 2 : alignH === 'right' ? w - 2 : 2;
+  const x = alignH === 'center' ? left + (w - 4) / 2 : alignH === 'right' ? left + (w - 4) : left;
   const anchor = alignH === 'center' ? 'middle' : alignH === 'right' ? 'end' : 'start';
   const base = alignV === 'top' ? 'text-before-edge' : alignV === 'bottom' ? 'text-after-edge' : 'central';
   const lines = text.split('\n');
