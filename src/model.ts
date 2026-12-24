@@ -98,14 +98,14 @@ export interface PropOption { value: string; label: string }
 export interface PropSpec {
   key: string;
   label: string;
-  kind: 'text' | 'number' | 'color' | 'select';
+  kind: 'text' | 'number' | 'color' | 'select' | 'check';
   /** Варианты для kind: 'select'. */
   options?: PropOption[];
   min?: number;
   max?: number;
   step?: number;
   /** Значение по умолчанию, если свойства ещё нет в объекте. */
-  def?: number;
+  def?: number | boolean;
   /** Группа свойств в панели (как «Заливка», «Контур», «Линия» в TIA Portal). */
   group?: string;
   /** Подсказка поля (title), чтобы не занимать место в панели. */
@@ -135,6 +135,32 @@ export const LINE_END_SHAPES: PropOption[] = [
   { value: 'filled', label: 'Залитая' },
   { value: 'open', label: 'Открытая' },
 ];
+/** Шрифты текстовых объектов («Font» в TIA Portal). */
+export const TEXT_FONTS: PropOption[] = [
+  { value: 'Segoe UI', label: 'Segoe UI' },
+  { value: 'Arial', label: 'Arial' },
+  { value: 'Tahoma', label: 'Tahoma' },
+  { value: 'Verdana', label: 'Verdana' },
+  { value: 'Courier New', label: 'Courier New' },
+  { value: 'Times New Roman', label: 'Times New Roman' },
+];
+/** Горизонтальное выравнивание текста. */
+export const ALIGN_H: PropOption[] = [
+  { value: 'left', label: 'По левому краю' },
+  { value: 'center', label: 'По центру' },
+  { value: 'right', label: 'По правому краю' },
+];
+/** Вертикальное выравнивание текста. */
+export const ALIGN_V: PropOption[] = [
+  { value: 'top', label: 'По верхнему краю' },
+  { value: 'middle', label: 'По центру' },
+  { value: 'bottom', label: 'По нижнему краю' },
+];
+/** Шаблон заливки фона («Fill pattern» в TIA Portal). */
+export const FILL_PATTERNS: PropOption[] = [
+  { value: 'transparent', label: 'Прозрачный' },
+  { value: 'solid', label: 'Сплошной' },
+];
 export interface ObjectType {
   type: string;
   label: string;
@@ -144,8 +170,28 @@ export interface ObjectType {
 
 /** Каталог базовых объектов (библиотека модуля). Схема props нужна панели свойств редактора. */
 export const OBJECT_TYPES: ObjectType[] = [
-  { type: 'base:text', label: 'Текст', defaults: () => ({ name: 'text1', type: 'base:text', x: 40, y: 40, props: { text: 'Текст', fill: '#e6e6e6', size: 16 } }),
-    props: [{ key: 'text', label: 'Текст', kind: 'text' }, { key: 'fill', label: 'Цвет', kind: 'color' }, { key: 'size', label: 'Размер', kind: 'number' }] },
+  { type: 'base:text', label: 'Текст', defaults: () => ({ name: 'text1', type: 'base:text', x: 40, y: 40, width: 80, height: 24, props: {
+      text: 'Текст', fill: '#e6e6e6', size: 16, font: 'Segoe UI', bold: false, italic: false,
+      alignH: 'left', alignV: 'middle', fit: true,
+      fillPattern: 'transparent', bg: '#1e2a36', rx: 0,
+      stroke: '#888', strokeWidth: 0, strokeStyle: 'solid' } }),
+    props: [
+      { key: 'text', label: 'Текст', kind: 'text', group: 'Текст', hint: 'Отображаемый текст; можно привязать к тегу' },
+      { key: 'font', label: 'Шрифт', kind: 'select', options: TEXT_FONTS, group: 'Текст' },
+      { key: 'size', label: 'Размер, px', kind: 'number', min: 6, max: 200, step: 1, def: 16, group: 'Текст' },
+      { key: 'bold', label: 'Жирный', kind: 'check', group: 'Текст' },
+      { key: 'italic', label: 'Курсив', kind: 'check', group: 'Текст' },
+      { key: 'fill', label: 'Цвет текста', kind: 'color', group: 'Текст' },
+      { key: 'alignH', label: 'По горизонтали', kind: 'select', options: ALIGN_H, group: 'Выравнивание' },
+      { key: 'alignV', label: 'По вертикали', kind: 'select', options: ALIGN_V, group: 'Выравнивание' },
+      { key: 'fillPattern', label: 'Заливка', kind: 'select', options: FILL_PATTERNS, group: 'Фон' },
+      { key: 'bg', label: 'Цвет фона', kind: 'color', group: 'Фон' },
+      { key: 'rx', label: 'Скругление, px', kind: 'number', min: 0, max: 100, step: 1, def: 0, group: 'Фон' },
+      { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 0, group: 'Контур' },
+      { key: 'strokeStyle', label: 'Стиль', kind: 'select', options: STROKE_STYLES, group: 'Контур' },
+      { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Контур' },
+      { key: 'fit', label: 'Подгонять под текст', kind: 'check', group: 'Размер', hint: 'Объект принимает размер текста; снимите, чтобы задать ширину и высоту вручную' },
+    ] },
   { type: 'base:rect', label: 'Прямоугольник', defaults: () => ({ name: 'rect1', type: 'base:rect', x: 40, y: 40, width: 100, height: 60, props: { fill: '#1e2a36', stroke: '#4a90d9', strokeWidth: 1, strokeStyle: 'solid' } }),
     props: [
       { key: 'fill', label: 'Фон', kind: 'color', group: 'Заливка' },

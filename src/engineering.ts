@@ -153,6 +153,7 @@ function injectStyles(): void {
   .viz-props .viz-row>span:first-child::after{content:':'}
   .viz-props input,.viz-props select{width:100%;box-sizing:border-box;margin:0;height:22px;padding:0 5px;font:inherit;font-size:12px;line-height:20px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);color:var(--text,#E2EAF1);border-radius:var(--r-sm,4px)}
   .viz-props input[type=number]{width:64px;flex:none;text-align:left}
+  .viz-props input[type=checkbox]{width:14px;height:14px;padding:0;margin:0;accent-color:var(--accent,#16B8A6)}
   .viz-props select{width:150px;max-width:100%;padding-right:2px}
   .viz-props input:focus,.viz-props select:focus{outline:none;border-color:var(--accent,#16B8A6);box-shadow:0 0 0 2px var(--accent-bg,#12363E)}
   .viz-props input[type=color]{width:26px;height:22px;padding:0;border:1px solid var(--line,#293C4D);background:none;flex:none;cursor:pointer;border-radius:var(--r-sm,4px)}
@@ -782,12 +783,17 @@ class ScreenEditor implements EditorInstance {
       const o = this.doc.objects[this.primary];
       const { w, h } = bbox(o);
       const p0 = this.toSvg(e);
+      this.dragBefore = JSON.stringify(this.doc);
+      // текст с «Подгонять под текст»: тяга рамки фиксирует текущий подогнанный размер
+      if (o.type === 'base:text' && handle !== 'p1' && handle !== 'p2' && (o.props?.fit ?? true) !== false) {
+        (o.props ??= {}).fit = false;
+        o.width = w; o.height = h;
+      }
       this.resizing = handle;
       // для концов линии в ow/oh храним координаты конца (x2, y2), в ox/oy — начала
       this.resizeStart = (handle === 'p1' || handle === 'p2')
         ? { x: p0.x, y: p0.y, ox: o.x, oy: o.y, ow: o.x + (o.width ?? 0), oh: o.y + (o.height ?? 0) }
         : { x: p0.x, y: p0.y, ox: o.x, oy: o.y, ow: o.width ?? w, oh: o.height ?? h };
-      this.dragBefore = JSON.stringify(this.doc);
       window.addEventListener('mousemove', this.onMove);
       window.addEventListener('mouseup', this.onUp);
       e.preventDefault();
@@ -856,6 +862,7 @@ class ScreenEditor implements EditorInstance {
       o.x = ox; o.y = oy;
       if (o.width !== undefined) o.width = ow;
       if (o.height !== undefined) o.height = oh;
+      if (o.type === 'base:text') (o.props ??= {}).fit = false; // тяга рамки — размер вручную
       this.revision++;
       this.paint();
       return;
@@ -1182,6 +1189,11 @@ class ScreenEditor implements EditorInstance {
         const cur = props[s.key];
         if (s.kind === 'color') return colorField(s.label, cur, '#808080', (v) => this.setProp(props, s.key, v), s.hint);
         if (s.kind === 'number') return numField(s.label, cur ?? s.def ?? 0, (n) => this.setProp(props, s.key, Number.isFinite(n) ? n : 0), { min: s.min, max: s.max, step: s.step ?? 1, hint: s.hint });
+        if (s.kind === 'check') {
+          const v = Boolean(cur ?? s.def ?? false);
+          return html`<label class="viz-row" title=${s.hint ?? ''}><span>${s.label}</span>
+            <input type="checkbox" ?checked=${v} @change=${(e: Event) => this.setProp(props, s.key, (e.target as HTMLInputElement).checked)}></label>`;
+        }
         if (s.kind === 'select') {
           const v = String(cur ?? s.options?.[0]?.value ?? '');
           return html`<label class="viz-row" title=${s.hint ?? ''}><span>${s.label}</span>
@@ -1262,6 +1274,8 @@ class ScreenEditor implements EditorInstance {
   private setField(o: ScreenObject, key: string, value: unknown): void {
     const apply = () => {
       (o as unknown as Record<string, unknown>)[key] = value;
+      // ручной размер текста выключает «Подгонять под текст»
+      if (o.type === 'base:text' && (key === 'width' || key === 'height')) (o.props ??= {}).fit = false;
       if (key === 'x' || key === 'y') this.clampToScreen(o);
     };
     this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];

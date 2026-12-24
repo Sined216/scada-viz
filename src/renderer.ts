@@ -4,7 +4,7 @@
 import { LitElement, svg, type TemplateResult } from 'lit';
 import { evalBindingExpression } from './expr.js';
 import { faceplateWindow, getFaceplate } from './faceplates.js';
-import { windowContentBounds } from './bounds.js';
+import { textBox, windowContentBounds } from './bounds.js';
 import type { Action, Dynamics, FaceplateType, InstanceBindings, ScreenModel, ScreenObject, TagSource } from './model.js';
 import { needLevel } from './model.js';
 
@@ -69,8 +69,33 @@ type RenderFn = (o: ScreenObject, ctx: Ctx) => TemplateResult;
 const objects = new Map<string, RenderFn>();
 function def(type: string, fn: RenderFn): void { objects.set(type, fn); }
 
-def('base:text', (o, ctx) => svg`<text x="0" y="0" dominant-baseline="text-before-edge" fill=${String(prop(o, 'fill', ctx) ?? '#e6e6e6')}
-  font-size=${num(prop(o, 'size', ctx), 16)} font-family="Segoe UI, sans-serif">${String(prop(o, 'text', ctx) ?? '')}</text>`);
+def('base:text', (o, ctx) => {
+  const text = String(prop(o, 'text', ctx) ?? '');
+  const size = num(prop(o, 'size', ctx), 16);
+  const bold = Boolean(prop(o, 'bold', ctx));
+  const italic = Boolean(prop(o, 'italic', ctx));
+  const fit = prop(o, 'fit', ctx) !== false;
+  const { w, h } = fit ? textBox(text, size, bold) : { w: o.width ?? 0, h: o.height ?? 0 };
+  const fill = String(prop(o, 'fill', ctx) ?? '#e6e6e6');
+  const bg = String(prop(o, 'bg', ctx) ?? '#ffffff');
+  const solid = String(prop(o, 'fillPattern', ctx) ?? 'transparent') === 'solid';
+  const sw = num(prop(o, 'strokeWidth', ctx), 0);
+  const stroke = String(prop(o, 'stroke', ctx) ?? '#888');
+  const rx = num(prop(o, 'rx', ctx), 0);
+  const alignH = String(prop(o, 'alignH', ctx) ?? 'left');
+  const alignV = String(prop(o, 'alignV', ctx) ?? 'middle');
+  const font = String(prop(o, 'font', ctx) ?? 'Segoe UI');
+  const x = alignH === 'center' ? w / 2 : alignH === 'right' ? w - 2 : 2;
+  const anchor = alignH === 'center' ? 'middle' : alignH === 'right' ? 'end' : 'start';
+  const base = alignV === 'top' ? 'text-before-edge' : alignV === 'bottom' ? 'text-after-edge' : 'central';
+  const lines = text.split('\n');
+  const lh = size * 1.3;
+  const y = alignV === 'top' ? 1 : alignV === 'bottom' ? h - 1 - (lines.length - 1) * lh : h / 2 - ((lines.length - 1) * lh) / 2;
+  return svg`${solid || sw > 0 ? svg`<rect x="0" y="0" width=${w} height=${h} rx=${rx} fill=${solid ? bg : 'none'}
+    stroke=${sw > 0 ? stroke : 'none'} stroke-width=${sw} stroke-dasharray=${dash(o, ctx)}></rect>` : svg``}<text x=${x} y=${y}
+    text-anchor=${anchor} dominant-baseline=${base} fill=${fill} font-size=${size} font-family=${`${font}, sans-serif`}
+    font-weight=${bold ? 'bold' : 'normal'} font-style=${italic ? 'italic' : 'normal'}>${lines.map((l, k) => svg`<tspan x=${x} dy=${k === 0 ? 0 : lh}>${l}</tspan>`)}</text>`;
+});
 
 def('base:rect', (o, ctx) => svg`<rect x="0" y="0" width=${o.width ?? 0} height=${o.height ?? 0}
   rx=${num(prop(o, 'rx', ctx))} fill=${String(prop(o, 'fill', ctx) ?? '#333')}

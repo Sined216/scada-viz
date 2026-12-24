@@ -8,6 +8,15 @@ export interface Rect { x: number; y: number; w: number; h: number }
 /** Предел вложенности faceplate-экземпляров при подсчёте габаритов (защита от циклов). */
 const MAX_DEPTH = 8;
 
+/** Габариты текста без DOM: ширина по числу символов, высота по строкам (та же оценка — в рендерере). */
+export function textBox(text: string, size: number, bold = false): { w: number; h: number } {
+  const lines = String(text ?? '').split('\n');
+  const k = bold ? 0.6 : 0.56;
+  const w = Math.max(1, ...lines.map((l) => l.length)) * size * k + 4;
+  const h = lines.length * size * 1.3 + 2;
+  return { w: Math.ceil(w), h: Math.ceil(h) };
+}
+
 /** Размер объекта без учёта его позиции (x, y). */
 export function objectSize(o: ScreenObject, depth = 0): { w: number; h: number } {
   if (o.type.startsWith('faceplate:')) {
@@ -19,7 +28,13 @@ export function objectSize(o: ScreenObject, depth = 0): { w: number; h: number }
     // Пустое окно (или превышена вложенность) — размер окна, чтобы экземпляр оставался выделяемым.
     return b ? { w: b.w, h: b.h } : { w: win.width, h: win.height };
   }
-  if (o.type === 'base:text' || o.type === 'base:value') {
+  if (o.type === 'base:text') {
+    // «Подгонять под текст» (fit) — размер объекта по содержимому; выключено — по width/height.
+    const fit = o.props?.fit !== false;
+    if (fit || (o.width === undefined && o.height === undefined)) return textBox(String(o.props?.text ?? ''), Number(o.props?.size ?? 16), Boolean(o.props?.bold));
+    return { w: o.width ?? 20, h: o.height ?? 20 };
+  }
+  if (o.type === 'base:value') {
     const text = String(o.props?.text ?? o.props?.source ?? '');
     const size = Number(o.props?.size ?? 16);
     return { w: o.width ?? Math.max(20, text.length * size * 0.62), h: o.height ?? size };
