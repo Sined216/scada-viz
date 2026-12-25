@@ -255,7 +255,7 @@ test('события интерфейса: объявление проверяе
   const issues = validateFaceplate(bad, 'faceplates/AnalogOutput.json');
   assert.ok(issues.some((i) => /объект «nope» не найден в окне/.test(i.message)), 'объект должен быть в окне');
   assert.ok(issues.some((i) => /повторное имя события/.test(i.message)), 'имя события уникально');
-  assert.ok(issues.some((i) => /не выбрасывает событий наружу/.test(i.message)), 'не-кнопка не выбрасывает событий');
+  assert.ok(issues.some((i) => /у объекта «val» типа base:value нет событий/.test(i.message)), 'у не-кнопки событий нет');
   // события кнопки — то, что даёт движок: click, press, release
   for (const kind of ['click', 'press', 'release']) {
     const ok = withBtn();

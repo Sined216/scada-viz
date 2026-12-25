@@ -86,7 +86,7 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
       }
     }
   }
-  // события интерфейса: имя наружу → событие объекта внутри окна
+  // события интерфейса: имя в интерфейсе типа → событие объекта внутри окна
   const evNames = new Set<string>();
   for (const ev of d.events ?? []) {
     if (!ev.name || !NAME.test(ev.name) || evNames.has(ev.name)) {
@@ -102,7 +102,7 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
       const kinds = objectEvents('base:button').map((k) => k.id);
       if (!kinds.includes(ev.event)) issues.push({ path, message: `событие «${ev.name}»: у кнопки «${ev.item}» есть только события ${kinds.join(', ')}`, level: 'error' });
     } else if (!item.type.startsWith('faceplate:') || !ev.event) {
-      issues.push({ path, message: `событие «${ev.name}»: объект «${ev.item}» не выбрасывает событий наружу`, level: 'error' });
+      issues.push({ path, message: `событие «${ev.name}»: у объекта «${ev.item}» типа ${item.type} нет событий`, level: 'error' });
     }
   }
   return issues;

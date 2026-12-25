@@ -22,7 +22,7 @@ interface Ctx {
   qual(path: string): number;
   write(path: string, value: unknown): Promise<void>;
   onWriteError?: (tag: string, e: Error) => void;
-  /** Событие объекта внутри окна faceplate: (имя объекта, вид события) — выбрасывается наружу. */
+  /** Событие объекта внутри окна faceplate: (имя объекта, вид события) — сопоставляется с событиями интерфейса типа. */
   onObjectEvent?: (item: string, event: string) => void;
 }
 
@@ -252,7 +252,7 @@ def('base:button', (o, ctx) => {
     e.stopPropagation();
     const run = (): void => {
       runActions(o.events?.[kind], ctx);
-      // кнопка внутри окна faceplate выбрасывает событие наружу как событие интерфейса типа
+      // событие объекта внутри окна faceplate сопоставляется с событиями интерфейса типа
       ctx.onObjectEvent?.(o.name, kind);
     };
     if (needLevel(o, ctx.level)) {
@@ -296,7 +296,7 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
       subscribe: () => () => {},
       write: (p, value) => ctx.write(p, value),
     };
-    // Событие внутреннего объекта → события интерфейса типа: действия экземпляра и выброс наружу.
+    // Событие внутреннего объекта → события интерфейса типа: действия экземпляра и проброс в интерфейс.
     // Вложенный экземпляр пробрасывает так своё событие интерфейса внешнему типу (цепочка до экрана).
     const childCtx = makeCtx(nestedTags, '', ctx.onWriteError, resolveVars(type, bindings, nestedTags), bindings, ctx.level, ctx.onNeedLevel, (item, event) => {
       const run = (): void => {

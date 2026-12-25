@@ -273,7 +273,7 @@ describe('окно оператора viz: требуемый уровень д�
     } finally { await ctx.close(); }
   });
 
-  it('вложенный faceplate: переменная внешнего типа доходит до тега, событие внутренней кнопки выходит наружу', async () => {
+  it('вложенный faceplate: переменная внешнего типа доходит до тега, событие внутренней кнопки пробрасывается в интерфейс', async () => {
     const ctx: BrowserContext = await browser.newContext();
     try {
       const page = await ctx.newPage();
@@ -304,7 +304,7 @@ describe('окно оператора viz: требуемый уровень д�
     } finally { await ctx.close(); }
   });
 
-  it('события кнопки press и release: нажатие и отпускание пишут тег; press выходит наружу из faceplate', async () => {
+  it('события кнопки press и release: нажатие и отпускание пишут тег; press пробрасывается из faceplate', async () => {
     const ctx: BrowserContext = await browser.newContext();
     try {
       const page = await ctx.newPage();
@@ -320,7 +320,7 @@ describe('окно оператора viz: требуемый уровень д�
       await page.mouse.up();
       await waitTag(rt, 'AccessTag', 12);
 
-      // вложенный faceplate: press кнопки Inner выходит как onHold → onHold → запись NestVal=55, затем клик — 99
+      // вложенный faceplate: press кнопки Inner пробрасывается как onHold → onHold → запись NestVal=55, затем клик — 99
       await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'nested'), undefined, { timeout: 10000 });
       await page.selectOption('#screenList', 'nested');
       await page.click('#openBtn');

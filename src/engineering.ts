@@ -1739,7 +1739,7 @@ class FaceplateEditor extends ScreenEditor {
     </div>`, el);
   }
   /**
-   * Событие объекта внутри типа: действие задать нельзя — только выбросить событие наружу (в интерфейс типа),
+   * Событие объекта внутри типа: действие задать нельзя — событие включается в интерфейс типа,
    * а действие экземпляр на экране назначит сам.
    */
   private renderExposeEvent(el: HTMLElement, o: ScreenObject, kind: string): void {
@@ -1750,9 +1750,9 @@ class FaceplateEditor extends ScreenEditor {
         ? mine.map(({ ev, i }) => html`<div class="viz-row">
             <input .value=${ev.name} title="Имя события в интерфейсе типа" @change=${(e: Event) => this.updateEvent(i, { name: (e.target as HTMLInputElement).value })}>
             <button title="Убрать из интерфейса" @click=${() => this.removeEvent(i)}>×</button></div>`)
-        : html`<div class="viz-props mute">Наружу не выброшено</div>`}
-      <button class="viz-expose" @click=${() => this.exposeEvent(o.name, kind)}>Выбросить наружу</button>
-      <div class="viz-props mute">Внутри faceplate действие не задаётся — экземпляр на экране назначит его на это событие</div>
+        : html`<div class="viz-props mute">Событие не включено в интерфейс типа</div>`}
+      <button class="viz-expose" @click=${() => this.exposeEvent(o.name, kind)}>Создать событие интерфейса</button>
+      <div class="viz-props mute">Действие для события задаётся у экземпляра на экране</div>
     </div>`, el);
   }
   private exposeEvent(item: string, event: string): void {
@@ -1763,7 +1763,7 @@ class FaceplateEditor extends ScreenEditor {
       list.push({ name: `event${n}`, item, event });
     });
   }
-  /** Секции вкладки «События» типа: у выбранного объекта — его события (выброс наружу), без выделения — события интерфейса. */
+  /** Секции вкладки «События» типа: у выбранного объекта — его события (включение в интерфейс типа), без выделения — события интерфейса. */
   private typeEventSections(): Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> {
     const o = this.doc.objects[this.primary];
     if (!o) return [{ id: 'fpev', title: 'События', tab: 'events', render: (el: HTMLElement) => this.renderTypeEvents(el) }];
