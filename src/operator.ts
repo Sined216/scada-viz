@@ -3,6 +3,7 @@
 import { mountScreen, collectTagPaths, collectFaceplatePaths } from './renderer.js';
 import { setCatalogFromSection } from './faceplates.js';
 import { validateSection } from './validate.js';
+import { fieldKey, nestedFromKeys } from './udt.js';
 import type { InstanceBindings, ScreenModel, TagSource, TagValue } from './model.js';
 
 interface WsHandle { tags: TagSource; subscribePaths(paths: string[]): Promise<void>; close(): void }
@@ -100,7 +101,13 @@ function wsTags(ws: WebSocket, onRights?: (level: number) => void): WsHandle {
 
   return {
     tags: {
-      get(path) { return values.get(path); },
+      get(path) {
+        const hit = values.get(path);
+        if (hit) return hit;
+        // Переменная-UDT целиком: объект из подписанных полей (ключи «тег.путь»).
+        const obj = nestedFromKeys(values.keys(), path, (k) => values.get(k)?.v);
+        return obj === undefined ? undefined : { v: obj, q: 0, t: 0 };
+      },
       subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); },
       write(path, value): Promise<WriteOutcome> {
         const id = nextId++;
@@ -122,7 +129,8 @@ function wsTags(ws: WebSocket, onRights?: (level: number) => void): WsHandle {
             if (it.error) continue;
             for (const f of it.fields ?? []) {
               const key = `${it.item}:${f.field}`;
-              byItemField.set(key, it.tag);
+              // Ключ значения — полный путь «тег.поле»: поля UDT-тега приходят под именами item:field.
+              byItemField.set(key, fieldKey(it.tag, f.path));
             }
           }
           for (const ch of msg.result?.snapshot ?? []) {

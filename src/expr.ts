@@ -113,8 +113,9 @@ export function evalExpr(src: string): Val {
 }
 
 // Замена {тег} на литерал, затем вычисление. resolve(path) -> текущее значение тега.
+// Ссылка может быть полем переменной-UDT: {ao.rValue}, {ao.Speed.iMode}, {ao.aTemps[0]}.
 export function evalBindingExpression(src: string, resolve: (path: string) => unknown): Val {
-  const sub = src.replace(/\{([\w.$]+)\}/g, (_m, tag: string) => {
+  const sub = src.replace(/\{([\w.$]+(?:\[\d+\])*)\}/g, (_m, tag: string) => {
     const v = resolve(tag);
     if (typeof v === 'number' && Number.isFinite(v)) return String(v);
     if (typeof v === 'string') return JSON.stringify(v);

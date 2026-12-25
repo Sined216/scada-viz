@@ -3,7 +3,8 @@
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type DialogAnswer, type DialogSpec, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
 import { setObjectLevel, typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
-import { migrateInstanceBindings, migrateLegacyType, renameBindings, validateFaceplate } from './validate.js';
+import { migrateInstanceBindings, migrateLegacyType, renameBindings, renameVarRefs, validateFaceplate } from './validate.js';
+import { fieldLeaves, refRoot, sampleUdt, type ScadaTypeDoc } from './udt.js';
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
 import { emptyType, emptyWindow } from './faceplate-editor.js';
 import { faceplateLibraryKind, exportFaceplate } from './library-kind.js';
@@ -45,6 +46,21 @@ async function loadTagTypes(ctx: EditorContext): Promise<Map<string, string>> {
       for (const t of doc.tags ?? []) if (t.name && t.dataType) out.set(t.name, t.dataType);
     }
   } catch { /* без тегов список просто пуст */ }
+  return out;
+}
+
+/** Поля пользовательских типов SCADA (types/<имя>.json) — для ссылок на поля переменных-UDT. */
+async function loadTypeDocs(ctx: EditorContext): Promise<Map<string, ScadaTypeDoc>> {
+  const out = new Map<string, ScadaTypeDoc>();
+  try {
+    const files = await ctx.project.list('types/');
+    for (const f of files) {
+      if (!f.path.startsWith('types/') || !f.path.endsWith('.json')) continue;
+      const doc = JSON.parse((await ctx.project.read(f.path))?.content ?? '{}') as { name?: string; fields?: ScadaTypeDoc['fields'] };
+      const name = doc.name || f.path.slice('types/'.length, -'.json'.length);
+      out.set(name, { name, fields: doc.fields ?? [] });
+    }
+  } catch { /* без пользовательских типов остаются примитивы */ }
   return out;
 }
 
@@ -971,7 +987,7 @@ class ScreenEditor implements EditorInstance {
       </div>
       <div class="viz-canvas">
         <div class="viz-workspace" style=${this.workspaceStyle()}>
-          <scada-screen .model=${this.visibleDoc()} .tags=${noopTags} .rev=${this.revision} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
+          <scada-screen .model=${this.visibleDoc()} .tags=${noopTags} .vars=${this.previewVars()} .rev=${this.revision} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
             @mousedown=${this.onDown} @contextmenu=${this.onContextMenu}>${this.selectionRect()}</svg>
         </div>
@@ -979,6 +995,8 @@ class ScreenEditor implements EditorInstance {
       <div class="viz-hint">Клик — выбрать, перетащить — переместить, правая кнопка по объекту — меню действий. Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
     </div>`;
   }
+  /** Значения переменных для холста: у экрана их нет, редактор типа подставляет пример значений. */
+  protected previewVars(): Record<string, unknown> | undefined { return undefined; }
   protected paint(): void { render(this.view(), this.element); }
 
   /** Подготовить рабочую версию к «Сохранить» (в рабочую папку правки переносит оболочка, см. onSaved). */
@@ -1317,6 +1335,7 @@ class FaceplateEditor extends ScreenEditor {
   private typeDoc: FaceplateType = emptyType('');
   private winIndex = 0;
   private scadaTypes: string[] = [];
+  private typeDocs = new Map<string, ScadaTypeDoc>();
   private typeUndo: string[] = [];
   private typeRedo: string[] = [];
   private lastTypeJson = '';
@@ -1328,6 +1347,18 @@ class FaceplateEditor extends ScreenEditor {
   }
   protected override draftPath(): string { return this.typePath; }
   protected override draftContent(): string { return JSON.stringify(wrapFaceplate(this.typeDoc), null, 2) + '\n'; }
+  /** Пример значений переменных на холсте типа: UDT — объект по полям, примитивы — default. */
+  protected override previewVars(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const v of this.typeDoc.variables) {
+      const doc = this.typeDocs.get(v.dataType);
+      const def: unknown = v.default;
+      if (!doc) out[v.name] = def ?? '';
+      else if (def && typeof def === 'object' && !Array.isArray(def)) out[v.name] = def;
+      else out[v.name] = sampleUdt(doc, this.typeDocs);
+    }
+    return out;
+  }
   /** Файл библиотеки (элемент kind 'faceplate' или старый сырой документ) → документ типа. */
   private parseType(content: string): FaceplateType {
     const raw = unwrapFaceplate(JSON.parse(content)) ?? emptyType(this.name);
@@ -1337,6 +1368,7 @@ class FaceplateEditor extends ScreenEditor {
   override async init(): Promise<this> {
     await loadFaceplateCatalog(this.ctx);
     this.scadaTypes = await loadScadaTypes((p) => this.ctx.project.list(p));
+    this.typeDocs = await loadTypeDocs(this.ctx);
     // рабочая версия проекта; сохранённый файл рабочей папки — только для отметки «изменено»
     const f = await this.ctx.project.read(this.typePath);
     const s = await this.ctx.project.read(this.typePath, { saved: true }).catch(() => null);
@@ -1494,7 +1526,7 @@ class FaceplateEditor extends ScreenEditor {
     this.commit(() => {
       const v = this.typeDoc.variables.find((x) => x.name === oldName);
       if (v) v.name = newName;
-      for (const w of this.typeDoc.windows) for (const o of w.objects) renameBindings(o, oldName, newName);
+      for (const w of this.typeDoc.windows) for (const o of w.objects) renameVarRefs(o, oldName, newName);
     });
     void this.ctx.project.list('modules/viz/screens/').then(async (files) => {
       for (const f of files) {
@@ -1515,9 +1547,9 @@ class FaceplateEditor extends ScreenEditor {
     if (!v) return;
     const used: string[] = [];
     for (const w of this.typeDoc.windows) for (const o of w.objects) {
-      for (const [property, variable] of Object.entries(o.bindings ?? {})) if (variable === v.name) used.push(`${w.title} → ${o.name}.${property}`);
-      if (o.props?.source === v.name) used.push(`${w.title} → ${o.name}.props.source`);
-      for (const ev of o.events?.click ?? []) if (ev.tag === v.name) used.push(`${w.title} → ${o.name}.click`);
+      for (const [property, variable] of Object.entries(o.bindings ?? {})) if (refRoot(variable) === v.name) used.push(`${w.title} → ${o.name}.${property}`);
+      if (typeof o.props?.source === 'string' && refRoot(o.props.source) === v.name) used.push(`${w.title} → ${o.name}.props.source`);
+      for (const ev of o.events?.click ?? []) if (ev.tag && refRoot(ev.tag) === v.name) used.push(`${w.title} → ${o.name}.click`);
     }
     if (used.length) {
       this.ctx.messages.post({ level: 'error', source: 'Визуализация',
@@ -1533,6 +1565,19 @@ class FaceplateEditor extends ScreenEditor {
       if (variable) (o.bindings ??= {})[property] = variable;
       else if (o.bindings) delete o.bindings[property];
     });
+  }
+  /** Варианты привязки: переменные и поля их UDT-типов (ao, ao.rValue, ao.Speed.iMode, ao.aTemps). */
+  private varRefOptions(): Array<{ value: string; label: string }> {
+    const out: Array<{ value: string; label: string }> = [];
+    for (const v of this.typeDoc.variables) {
+      out.push({ value: v.name, label: `${v.name} (${v.dataType})` });
+      const doc = this.typeDocs.get(v.dataType);
+      if (!doc) continue;
+      for (const f of fieldLeaves(doc, this.typeDocs)) {
+        out.push({ value: `${v.name}.${f.path}`, label: `${v.name}.${f.path} (${f.dataType}${f.array ? `[${f.array}]` : ''})` });
+      }
+    }
+    return out;
   }
   private typePanel(): TemplateResult {
     const w = this.win;
@@ -1562,7 +1607,7 @@ class FaceplateEditor extends ScreenEditor {
           ${['props.fill', 'props.source', 'props.text', 'events.click[0].tag'].map((prop) => html`<label>${prop}
             <select .value=${String(o.bindings?.[prop] ?? '')} @change=${(e: Event) => this.setTypeBinding(prop, (e.target as HTMLSelectElement).value)}>
               <option value="">— нет —</option>
-              ${this.typeDoc.variables.map((v) => html`<option value=${v.name}>${v.name} (${v.dataType})</option>`)}</select></label>`)}` : nothing}
+              ${this.varRefOptions().map((x) => html`<option value=${x.value}>${x.label}</option>`)}</select></label>`)}` : nothing}
       ` : nothing}
     </div>`;
   }

@@ -1,6 +1,7 @@
 // Валидация faceplate v2: переменные, привязки свойств и тегов экземпляра.
 // Ядро грузит раздел modules/viz без знания формата — проверка живёт в модуле.
 import type { FaceplateType, InstanceState, InternalVariable, ScreenModel, ScreenObject } from './model.js';
+import { refRoot } from './udt.js';
 
 export interface ValidationIssue { path: string; message: string; level: 'error' | 'warning' }
 
@@ -62,14 +63,14 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
       objNames.add(o.name);
       checkObjectLevel(o, wp, issues);
       for (const variable of Object.values(o.bindings ?? {})) {
-        if (!names.has(variable)) issues.push({ path: wp, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
+        if (!names.has(refRoot(variable))) issues.push({ path: wp, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
       }
       const src = o.props?.source;
-      if (typeof src === 'string' && src.trim() && !src.startsWith('.') && !names.has(src)) {
+      if (typeof src === 'string' && src.trim() && !src.startsWith('.') && !names.has(refRoot(src))) {
         issues.push({ path: wp, message: `объект «${o.name}»: абсолютный источник «${src}»`, level: 'error' });
       }
       for (const ev of o.events?.click ?? []) {
-        if (ev.tag && !ev.tag.startsWith('.') && !names.has(ev.tag)) {
+        if (ev.tag && !ev.tag.startsWith('.') && !names.has(refRoot(ev.tag))) {
           issues.push({ path: wp, message: `объект «${o.name}»: абсолютная запись «${ev.tag}»`, level: 'error' });
         }
       }
@@ -152,6 +153,44 @@ export function renameBindings(obj: { bindings?: Record<string, string> }, oldNa
   }
   for (const [key, value] of Object.entries(bindings)) {
     if (value === oldName) { bindings[key] = newName; changed = true; }
+  }
+  return changed;
+}
+
+/** Ссылка на переменную или её поле: ao → ao2, ao.rValue → ao2.rValue, ao.aTemps[0] → ao2.aTemps[0]. */
+function renameRef(ref: string, oldName: string, newName: string): string | null {
+  if (ref === oldName) return newName;
+  if (ref.startsWith(oldName + '.') || ref.startsWith(oldName + '[')) return newName + ref.slice(oldName.length);
+  return null;
+}
+
+/** Переименование переменной в окне типа faceplate: привязки свойств, источник значения, события и выражения. */
+export function renameVarRefs(o: ScreenObject, oldName: string, newName: string): boolean {
+  if (oldName === newName) return false;
+  let changed = false;
+  for (const [key, value] of Object.entries(o.bindings ?? {})) {
+    const r = renameRef(value, oldName, newName);
+    if (r !== null) { o.bindings![key] = r; changed = true; }
+  }
+  if (typeof o.props?.source === 'string') {
+    const r = renameRef(o.props.source, oldName, newName);
+    if (r !== null) { o.props!.source = r; changed = true; }
+  }
+  for (const ev of o.events?.click ?? []) {
+    if (!ev.tag) continue;
+    const r = renameRef(ev.tag, oldName, newName);
+    if (r !== null) { ev.tag = r; changed = true; }
+  }
+  for (const d of Object.values(o.dynamics ?? {})) {
+    const next = d.source.replace(/\{([\w.$]+(?:\[\d+\])*)\}/g, (m, ref: string) => {
+      const r = renameRef(ref, oldName, newName);
+      return r === null ? m : `{${r}}`;
+    });
+    if (next !== d.source) { d.source = next; changed = true; }
+    if (d.kind !== 'expression') {
+      const r = renameRef(d.source, oldName, newName);
+      if (r !== null) { d.source = r; changed = true; }
+    }
   }
   return changed;
 }
