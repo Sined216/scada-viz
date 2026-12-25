@@ -279,11 +279,77 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await ctx.close();
   });
 
+  it('T058: «События» кнопки как в портале — слева Клик/Нажатие/Отпускание, справа выбор действия; в типе — только выброс наружу', async () => {
+    const { page, ctx } = await openVizProject(browser, st, 'Виз-T058');
+    // экран: кнопка из тулбокса — сразу с действием клика
+    await page.click('#lib-panel-body .viz-tool:has-text("Кнопка")');
+    await page.waitForSelector('#props-tabs [data-ptab=events]', { timeout: 5000 });
+    await page.click('#props-tabs [data-ptab=events]');
+    await page.waitForSelector('#props .pnav .pn:has-text("Клик")', { timeout: 5000 });
+    assert.deepEqual(await page.locator('#props .pnav .pn').allInnerTexts(), ['Клик', 'Нажатие', 'Отпускание'], 'слева — события, которые даёт движок');
+    await page.waitForSelector('#props-body .viz-row:has-text("Тег записи") input', { timeout: 5000 });
+    await page.fill('#props-body .viz-row:has-text("Тег записи") input', 'Tank1.Level');
+    await page.fill('#props-body .viz-row:has-text("Значение") input', '5');
+    // «Нажатие»: действий нет — справа выбор «<Добавить действие>»
+    await page.click('#props .pnav .pn:has-text("Нажатие")');
+    await page.waitForSelector('#props-body .viz-props.mute:has-text("Действия не заданы")', { timeout: 5000 });
+    await page.selectOption('#props-body .viz-add-action', 'setTag');
+    await page.waitForSelector('#props-body .viz-row:has-text("Тег записи") input', { timeout: 5000 });
+    await page.fill('#props-body .viz-row:has-text("Тег записи") input', 'Tank1.Mode');
+    await page.fill('#props-body .viz-row:has-text("Значение") input', '2');
+    // «Отпускание»: добавить действие и удалить его
+    await page.click('#props .pnav .pn:has-text("Отпускание")');
+    await page.selectOption('#props-body .viz-add-action', 'setTag');
+    await page.waitForSelector('#props-body .viz-del-action', { timeout: 5000 });
+    await page.click('#props-body .viz-del-action');
+    await page.waitForSelector('#props-body .viz-props.mute:has-text("Действия не заданы")', { timeout: 5000 });
+    // сохранено в документ экрана
+    let btn: any = null;
+    for (let i = 0; i < 60 && !btn; i++) {
+      const doc = JSON.parse(st.draft('Виз-T058', 'modules/viz/screens/main.json') ?? '{}') as any;
+      btn = (doc.objects ?? []).find((o: any) => o.type === 'base:button');
+      if (!btn) await page.waitForTimeout(50);
+    }
+    assert.equal(btn.events.click[0].tag, 'Tank1.Level');
+    assert.equal(btn.events.click[0].value, '5');
+    assert.equal(btn.events.press[0].tag, 'Tank1.Mode', 'действие на событие press');
+    assert.equal(btn.events.press[0].value, '2');
+    assert.equal(btn.events.release, undefined, 'удалённое действие снято с события');
+
+    // тип faceplate: у кнопки внутри типа действие не выбирается — только выброс события наружу
+    await createFaceplate(page, 'BtnFP');
+    await page.click('#lib-panel-body .viz-tool:has-text("Кнопка")');
+    await page.waitForSelector('#props-tabs [data-ptab=events]', { timeout: 5000 });
+    await page.click('#props-tabs [data-ptab=events]');
+    await page.waitForSelector('#props .pnav .pn:has-text("Клик")', { timeout: 5000 });
+    assert.deepEqual(await page.locator('#props .pnav .pn').allInnerTexts(), ['Клик', 'Нажатие', 'Отпускание'], 'слева события кнопки внутри типа');
+    await page.click('#props .pnav .pn:has-text("Клик")');
+    await page.waitForSelector('#props-body .viz-expose', { timeout: 5000 });
+    assert.equal(await page.locator('#props-body .viz-row:has-text("Тег записи")').count(), 0, 'внутри faceplate действие не задаётся');
+    assert.ok(await page.locator('#props-body .viz-props.mute:has-text("Наружу не выброшено")').count(), 'событие ещё не выброшено');
+    await page.click('#props-body .viz-expose');
+    await page.waitForSelector('#props-body .viz-row input[title="Имя события в интерфейсе типа"]', { timeout: 5000 });
+    await page.click('#props .pnav .pn:has-text("Нажатие")');
+    await page.click('#props-body .viz-expose');
+    let typeDoc: any = null;
+    for (let i = 0; i < 60 && (typeDoc?.events ?? []).length < 2; i++) {
+      typeDoc = JSON.parse(st.draft('Виз-T058', 'library/faceplate/BtnFP.json') ?? '{}')?.payload;
+      if ((typeDoc?.events ?? []).length < 2) await page.waitForTimeout(50);
+    }
+    const btnName = (typeDoc.objects ?? []).find((o: any) => o.type === 'base:button')?.name;
+    assert.deepEqual(typeDoc.events, [
+      { name: 'event1', item: btnName, event: 'click' },
+      { name: 'event2', item: btnName, event: 'press' },
+    ], 'события интерфейса типа: клик и нажатие кнопки');
+    await ctx.close();
+  });
+
   it('T019: создание переменной и привязка свойства в редакторе типа', async () => {
     const { page, ctx } = await openVizProject(browser, st, 'Виз-T019');
     await createFaceplate(page, 'VarFP');
     // нижняя панель типа — подвкладки как в TIA Portal
     assert.deepEqual(await page.locator('#props-tabs .st').allInnerTexts(), ['Свойства', 'Интерфейс', 'Анимации', 'События', 'Тексты'], 'подвкладки типа как в портале');
+    assert.ok(!(await page.locator('#props .pnav .pn').allInnerTexts()).some((s) => !s.trim()), 'на вкладке «Свойства» типа нет пустых пунктов');
     await page.click('#props-tabs [data-ptab=iface]');
     await page.waitForSelector('#props-body .viz-tgroup-title:has-text("Переменные")', { timeout: 5000 });
     await page.click('#props-tabs [data-ptab=events]');

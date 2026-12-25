@@ -35,6 +35,13 @@ function makeProject(): string {
       { name: 'btn_high', type: 'base:button', x: 40, y: 100, width: 180, height: 40, level: 50,
         props: { text: 'Закрыть смену' },
         events: { click: [{ action: 'setTag', tag: 'AccessTag', value: 50 }] } },
+      // события кнопки, которые даёт движок (DOM): press — нажатие (pointerdown), release — отпускание (pointerup)
+      { name: 'btn_hold', type: 'base:button', x: 40, y: 160, width: 180, height: 40,
+        props: { text: 'Удержание' },
+        events: {
+          press: [{ action: 'setTag', tag: 'AccessTag', value: 11 }],
+          release: [{ action: 'setTag', tag: 'AccessTag', value: 12 }],
+        } },
       { name: 'fp', type: 'faceplate:AnalogOutput', x: 300, y: 40, bindings: { rValue: 'AccessTag', iMode: 'AccessMode' } },
     ],
   };
@@ -65,9 +72,12 @@ function makeProject(): string {
     width: 120, height: 60, objects: [
       { name: 'txt', type: 'base:value', x: 0, y: 0, width: 120, height: 24, props: { source: 'v', format: '%.1f', unit: '', size: 18 } },
       { name: 'btn', type: 'base:button', x: 0, y: 30, width: 80, height: 24, props: { text: 'Плюс' },
-        events: { click: [{ action: 'setTag', tag: 'v', value: 43 }] } },
+        events: {
+          click: [{ action: 'setTag', tag: 'v', value: 43 }],
+          press: [{ action: 'setTag', tag: 'v', value: 41 }],
+        } },
     ],
-    events: [{ name: 'onPlus', item: 'btn', event: 'click' }],
+    events: [{ name: 'onPlus', item: 'btn', event: 'click' }, { name: 'onHold', item: 'btn', event: 'press' }],
   };
   const outer = {
     name: 'Outer', formatVersion: 3, version: 1,
@@ -75,7 +85,7 @@ function makeProject(): string {
     width: 140, height: 80, objects: [
       { name: 'inner', type: 'faceplate:Inner', x: 10, y: 10, bindings: { v: 'level' } },
     ],
-    events: [{ name: 'onPlus', item: 'inner', event: 'onPlus' }],
+    events: [{ name: 'onPlus', item: 'inner', event: 'onPlus' }, { name: 'onHold', item: 'inner', event: 'onHold' }],
   };
   for (const t of [inner, outer]) {
     writeFileSync(join(dir, `modules/viz/faceplates/${t.name}.json`), JSON.stringify(t, null, 2));
@@ -87,7 +97,10 @@ function makeProject(): string {
   const nestedScreen = {
     name: 'Вложенный', width: 640, height: 360,
     objects: [{ name: 'fp_nested', type: 'faceplate:Outer', x: 100, y: 80, bindings: { level: 'NestVal' },
-      events: { onPlus: [{ action: 'setTag', tag: 'NestVal', value: 99 }] } }],
+      events: {
+        onPlus: [{ action: 'setTag', tag: 'NestVal', value: 99 }],
+        onHold: [{ action: 'setTag', tag: 'NestVal', value: 55 }],
+      } }],
   };
   writeFileSync(join(dir, 'modules/viz/screens/nested.json'), JSON.stringify(nestedScreen, null, 2));
   // кнопка внутри единственного окна faceplate требует уровень 50 (правка копии в каталоге теста, не demo-данных)
@@ -288,6 +301,38 @@ describe('окно оператора viz: требуемый уровень д�
         if (!updated) await page.waitForTimeout(50);
       }
       assert.equal(updated, true, 'запись из вложенного экземпляра дошла до тега и отрисована');
+    } finally { await ctx.close(); }
+  });
+
+  it('события кнопки press и release: нажатие и отпускание пишут тег; press выходит наружу из faceplate', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await openAccessScreen(page);
+
+      // press (pointerdown) и release (pointerup) — обычные DOM-события движка
+      const hold = screenButton(page, 'Удержание');
+      const box = (await hold.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await waitTag(rt, 'AccessTag', 11);
+      await page.mouse.up();
+      await waitTag(rt, 'AccessTag', 12);
+
+      // вложенный faceplate: press кнопки Inner выходит как onHold → onHold → запись NestVal=55, затем клик — 99
+      await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'nested'), undefined, { timeout: 10000 });
+      await page.selectOption('#screenList', 'nested');
+      await page.click('#openBtn');
+      await page.waitForSelector('#canvas scada-screen');
+      const plus = page.locator('#canvas').getByText('Плюс', { exact: true });
+      await plus.waitFor({ timeout: 10000 });
+      const pb = (await plus.boundingBox())!;
+      await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2);
+      await page.mouse.down();
+      await waitTag(rt, 'NestVal', 55);
+      await page.mouse.up();
+      await waitTag(rt, 'NestVal', 99);
     } finally { await ctx.close(); }
   });
 });

@@ -240,23 +240,27 @@ def('base:bar', (o, ctx) => {
 /** Выполнить действия события (setTag) в контексте объекта. */
 function runActions(list: Action[] | undefined, ctx: Ctx): void {
   for (const ev of list ?? []) {
-    if (ev.action === 'setTag') { void ctx.write(ev.tag, ev.value).catch((e) => { ctx.onWriteError?.(ev.tag, e); }); }
+    // действие без тега (только добавлено в редакторе) ничего не пишет
+    if (ev.action === 'setTag' && ev.tag) { void ctx.write(ev.tag, ev.value).catch((e) => { ctx.onWriteError?.(ev.tag, e); }); }
   }
 }
 
 def('base:button', (o, ctx) => {
   const w = o.width ?? 100, h = o.height ?? 30;
-  const onClick = (e: Event): void => {
+  // события кнопки — то, что даёт движок (DOM): click, press (pointerdown), release (pointerup)
+  const onEvent = (kind: string) => (e: Event): void => {
     e.stopPropagation();
     const run = (): void => {
-      runActions(o.events?.click, ctx);
-      // кнопка внутри окна faceplate выбрасывает клик наружу как событие интерфейса типа
-      ctx.onObjectEvent?.(o.name, 'click');
+      runActions(o.events?.[kind], ctx);
+      // кнопка внутри окна faceplate выбрасывает событие наружу как событие интерфейса типа
+      ctx.onObjectEvent?.(o.name, kind);
     };
-    if (needLevel(o, ctx.level) && ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run);
-    else run();
+    if (needLevel(o, ctx.level)) {
+      if (kind !== 'click') return; // на press/release форму входа не открываем: она перехватила бы клик и его действие
+      if (ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run); else run();
+    } else run();
   };
-  return svg`<g @click=${onClick} style="cursor:pointer">
+  return svg`<g @click=${onEvent('click')} @pointerdown=${onEvent('press')} @pointerup=${onEvent('release')} style="cursor:pointer">
     <rect x="0" y="0" width=${w} height=${h} rx="4" fill=${String(prop(o, 'fill', ctx) ?? '#2b3a4a')} stroke=${String(prop(o, 'stroke', ctx) ?? '#4a5a6a')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></rect>
     <text x=${w / 2} y=${h / 2 + 5} text-anchor="middle" fill="#e6e6e6" font-size="13" font-family="Segoe UI, sans-serif">${String(prop(o, 'text', ctx) ?? '')}</text>
   </g>`;

@@ -42,8 +42,25 @@
           },
           "events": {
             "type": "object",
+            "description": "Действия событий кнопки (DOM-события движка): click — клик, press — нажатие, release — отпускание.",
             "properties": {
               "click": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["action"],
+                  "properties": { "action": { "const": "setTag" }, "tag": { "type": "string" }, "value": {} }
+                }
+              },
+              "press": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["action"],
+                  "properties": { "action": { "const": "setTag" }, "tag": { "type": "string" }, "value": {} }
+                }
+              },
+              "release": {
                 "type": "array",
                 "items": {
                   "type": "object",

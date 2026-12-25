@@ -96,7 +96,7 @@ test('миграция v2: из окон берётся окно-значок, �
 test('пустой props.source и пустая команда кнопки не считаются ошибкой', () => {
   const bad = doc();
   bad.objects[0].props = { source: '' };
-  bad.objects[0].events = { click: [{ tag: '' }] } as any;
+  bad.objects = [...bad.objects, { name: 'btn', type: 'base:button', x: 0, y: 40, events: { click: [{ tag: '' }] } } as any];
   assert.deepEqual(validateFaceplate(bad, 'faceplates/AnalogOutput.json'), []);
 });
 
@@ -256,9 +256,24 @@ test('события интерфейса: объявление проверяе
   assert.ok(issues.some((i) => /объект «nope» не найден в окне/.test(i.message)), 'объект должен быть в окне');
   assert.ok(issues.some((i) => /повторное имя события/.test(i.message)), 'имя события уникально');
   assert.ok(issues.some((i) => /не выбрасывает событий наружу/.test(i.message)), 'не-кнопка не выбрасывает событий');
+  // события кнопки — то, что даёт движок: click, press, release
+  for (const kind of ['click', 'press', 'release']) {
+    const ok = withBtn();
+    ok.events = [{ name: 'onStart', item: 'btn', event: kind }];
+    assert.deepEqual(validateFaceplate(ok, 'faceplates/AnalogOutput.json'), [], `событие ${kind} у кнопки допустимо`);
+  }
   const wrongKind = withBtn();
-  wrongKind.events = [{ name: 'onStart', item: 'btn', event: 'press' }];
-  assert.ok(validateFaceplate(wrongKind, 'faceplates/AnalogOutput.json').some((i) => /только событие click/.test(i.message)));
+  wrongKind.events = [{ name: 'onStart', item: 'btn', event: 'hover' }];
+  assert.ok(validateFaceplate(wrongKind, 'faceplates/AnalogOutput.json').some((i) => /только события click, press, release/.test(i.message)));
+  // ключи events объекта — только события его типа (у кнопки press/release допустимы, у прямоугольника событий нет)
+  const badKeys = withBtn();
+  badKeys.objects = [...badKeys.objects,
+    { name: 'btn2', type: 'base:button', x: 0, y: 60, events: { press: [{ action: 'setTag', tag: 'iMode', value: 1 }], release: [{ action: 'setTag', tag: 'iMode', value: 0 }], hover: [{ action: 'setTag', tag: 'iMode', value: 1 }] } },
+    { name: 'box', type: 'base:rect', x: 10, y: 10, events: { click: [{ action: 'setTag', tag: 'iMode', value: 1 }] } }];
+  const keyIssues = validateFaceplate(badKeys, 'faceplates/AnalogOutput.json');
+  assert.ok(keyIssues.some((i) => /объект «btn2»: у типа base:button нет события «hover»/.test(i.message)), 'неизвестное событие кнопки отклоняется');
+  assert.ok(!keyIssues.some((i) => /btn2.*(press|release)/.test(i.message)), 'press и release у кнопки допустимы');
+  assert.ok(keyIssues.some((i) => /объект «box»: у типа base:rect нет события «click»/.test(i.message)), 'у прямоугольника событий нет');
 });
 
 test('события экземпляра: действие на объявленное событие допустимо, на чужое — ошибка', () => {

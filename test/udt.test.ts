@@ -134,8 +134,8 @@ test('UDT: валидация принимает поля переменной �
     variables: [{ name: 'ao', dataType: 'udtHMI_AnalogOutput_aV1', default: 0 }],
     width: 200, height: 100,
     objects: [
-      { name: 'val', type: 'base:value', x: 0, y: 0, bindings: { 'props.source': 'ao.rValue' }, props: { source: 'ao.Speed.iMode' },
-        events: { click: [{ action: 'setTag', tag: 'ao.rValue', value: 25 }] } },
+      { name: 'val', type: 'base:value', x: 0, y: 0, bindings: { 'props.source': 'ao.rValue' }, props: { source: 'ao.Speed.iMode' } },
+      { name: 'btn', type: 'base:button', x: 0, y: 40, events: { click: [{ action: 'setTag', tag: 'ao.rValue', value: 25 }] } },
     ],
   });
   assert.deepEqual(validateFaceplate(doc(), 'faceplates/AOFp.json'), []);
@@ -143,7 +143,7 @@ test('UDT: валидация принимает поля переменной �
   const o = bad.objects[0];
   o.bindings = { 'props.source': 'zz.rValue' };
   o.props = { source: 'zz.rValue' };
-  o.events = { click: [{ action: 'setTag', tag: 'zz.rValue', value: 1 }] };
+  bad.objects[1].events = { click: [{ action: 'setTag', tag: 'zz.rValue', value: 1 }] };
   const issues = validateFaceplate(bad, 'faceplates/AOFp.json');
   assert.ok(issues.some((i) => /неизвестная переменная/.test(i.message)));
   assert.ok(issues.some((i) => /абсолютный источник/.test(i.message)));

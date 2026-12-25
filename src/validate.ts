@@ -1,6 +1,7 @@
 // Валидация faceplate v3: одно окно, внутренние переменные, привязки свойств, события интерфейса.
 // Ядро грузит раздел modules/viz без знания формата — проверка живёт в модуле.
 import type { FaceplateType, InstanceState, InternalVariable, ScreenModel, ScreenObject } from './model.js';
+import { objectEvents } from './model.js';
 import { refRoot } from './udt.js';
 
 export interface ValidationIssue { path: string; message: string; level: 'error' | 'warning' }
@@ -21,8 +22,21 @@ export function validateScreen(screen: ScreenModel, path = 'screen'): Validation
   const issues: ValidationIssue[] = [];
   if (!screen || typeof screen !== 'object') return [{ path, message: 'экран пуст или не является объектом', level: 'error' }];
   if (!Array.isArray(screen.objects)) return [{ path, message: 'поле objects экрана должно быть массивом объектов', level: 'error' }];
-  for (const o of screen.objects) checkObjectLevel(o, path, issues);
+  for (const o of screen.objects) {
+    checkObjectLevel(o, path, issues);
+    checkEventKinds(o, path, issues);
+  }
   return issues;
+}
+
+/** События объекта — только те, что даёт движок у его типа (у кнопки: click, press, release). */
+function checkEventKinds(o: ScreenObject, path: string, issues: ValidationIssue[]): void {
+  if (o.type.startsWith('faceplate:')) return; // у экземпляра — имена событий интерфейса типа
+  for (const key of Object.keys(o.events ?? {})) {
+    if (!objectEvents(o.type).some((k) => k.id === key)) {
+      issues.push({ path, message: `объект «${o.name}»: у типа ${o.type} нет события «${key}»`, level: 'error' });
+    }
+  }
 }
 
 /** V-01…V-10: проверка документа типа по data-model.md. */
@@ -56,6 +70,7 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
     if (!o.name || byName.has(o.name)) issues.push({ path, message: `пустое или повторное имя объекта «${o.name}»`, level: 'error' });
     byName.set(o.name, o);
     checkObjectLevel(o, path, issues);
+    checkEventKinds(o, path, issues);
     for (const variable of Object.values(o.bindings ?? {})) {
       if (!names.has(refRoot(variable))) issues.push({ path, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
     }
@@ -84,7 +99,8 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
       continue;
     }
     if (item.type === 'base:button') {
-      if (ev.event !== 'click') issues.push({ path, message: `событие «${ev.name}»: у кнопки «${ev.item}» есть только событие click`, level: 'error' });
+      const kinds = objectEvents('base:button').map((k) => k.id);
+      if (!kinds.includes(ev.event)) issues.push({ path, message: `событие «${ev.name}»: у кнопки «${ev.item}» есть только события ${kinds.join(', ')}`, level: 'error' });
     } else if (!item.type.startsWith('faceplate:') || !ev.event) {
       issues.push({ path, message: `событие «${ev.name}»: объект «${ev.item}» не выбрасывает событий наружу`, level: 'error' });
     }

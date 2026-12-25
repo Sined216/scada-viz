@@ -2,6 +2,18 @@
 // Этот модуль владеет форматом экрана (provides: screen-format@1).
 
 export interface Action { action: 'setTag'; tag: string; value: unknown }
+/** События объекта, которые даёт движок (DOM-события SVG-элемента): id → подпись как в TIA Portal. */
+export const OBJECT_EVENTS: Record<string, ReadonlyArray<{ id: string; title: string }>> = {
+  'base:button': [
+    { id: 'click', title: 'Клик' },
+    { id: 'press', title: 'Нажатие' },
+    { id: 'release', title: 'Отпускание' },
+  ],
+};
+/** Доступные события типа объекта: у кнопки — click/press/release, у остальных пока нет. */
+export function objectEvents(type: string): ReadonlyArray<{ id: string; title: string }> {
+  return OBJECT_EVENTS[type] ?? [];
+}
 export interface Dynamics {
   kind: 'tag' | 'ranges' | 'expression';
   source: string;
