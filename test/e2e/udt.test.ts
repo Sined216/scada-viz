@@ -225,6 +225,7 @@ describe('viz: редактор типа faceplate — пример значен
         await page.click('#libstrip .lstab:has-text("Слои")');
       }
       await page.locator('#lib-panel-body .viz-lobj:has-text("spd")').first().click({ timeout: 8000 });
+      await page.click('#props-tabs [data-ptab=iface]');
       const shown = await page.waitForFunction(() => {
         const labels = [...document.querySelectorAll('#props-body label, #props label')];
         const l = labels.find((x) => (x.textContent ?? '').trim().startsWith('props.source'));

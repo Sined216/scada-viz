@@ -208,6 +208,14 @@ function injectStyles(): void {
 
 /** Экземпляр faceplate занимает ровно содержимое своего окна-значка: width/height не задают. */
 const isFaceplate = (o: ScreenObject): boolean => o.type.startsWith('faceplate:');
+/** Подвкладки нижней панели у faceplate — как в TIA Portal: «Свойства», «Интерфейс», «Анимации», «События», «Тексты». */
+const FP_TABS: Array<{ id: string; title: string }> = [
+  { id: 'props', title: 'Свойства' },
+  { id: 'iface', title: 'Интерфейс' },
+  { id: 'anim', title: 'Анимации' },
+  { id: 'events', title: 'События' },
+  { id: 'texts', title: 'Тексты' },
+];
 const bbox = (o: ScreenObject): { w: number; h: number } => objectSize(o);
 
 function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
@@ -1038,7 +1046,7 @@ class ScreenEditor implements EditorInstance {
   discard(): void { void this.ctx.project.draft(this.draftPath(), null).catch(() => {}); }
   dispose(): void { this.closeContextMenu(); window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); window.removeEventListener('viz-faceplate-saved', this.onFaceplateSaved); this.offDrop?.(); this.offDrop = null; }
 
-  properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
+  properties(): { tabs?: Array<{ id: string; title: string }>; sections: Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
     if (this.sel.size > 1) {
       return { sections: [
@@ -1049,16 +1057,25 @@ class ScreenEditor implements EditorInstance {
     const p = this.primary;
     const o = p >= 0 ? this.doc.objects[p] : null;
     if (o) {
+      if (o.type.startsWith('faceplate:')) {
+        const ft = getFaceplate(o.type.slice('faceplate:'.length));
+        // экземпляр faceplate — подвкладки как в TIA Portal: Свойства | Интерфейс | Анимации | События | Тексты
+        return { tabs: FP_TABS, sections: [
+          { id: 'pos', title: 'Положение', tab: 'props', render: (el: HTMLElement) => this.renderPos(el) },
+          { id: 'common', title: 'Общие', tab: 'props', render: (el: HTMLElement) => this.renderGeneral(el) },
+          { id: 'access', title: 'Доступ', tab: 'props', render: (el: HTMLElement) => this.renderLevel(el) },
+          { id: 'iface', title: 'Привязки переменных', tab: 'iface', render: (el: HTMLElement) => this.renderBindings(el) },
+          { id: 'anim', title: 'Анимации', tab: 'anim', render: (el: HTMLElement) => this.renderEmptyTab(el) },
+          { id: 'fpev', title: 'События', tab: 'events', render: (el: HTMLElement) => this.renderInstanceEvents(el, ft!) },
+          { id: 'texts', title: 'Тексты', tab: 'texts', render: (el: HTMLElement) => this.renderEmptyTab(el) },
+        ] };
+      }
       const secs: Array<{ id: string; title: string; render(el: HTMLElement): void }> = [
         { id: 'pos', title: 'Положение', render: (el: HTMLElement) => this.renderPos(el) },
       ];
       if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', render: (el: HTMLElement) => this.renderStyle(el) });
       secs.push({ id: 'common', title: 'Общие', render: (el: HTMLElement) => this.renderGeneral(el) });
       if (o.type === 'base:button' && (o.events?.click ?? []).length) secs.push({ id: 'ev', title: 'Событие: клик', render: (el: HTMLElement) => this.renderEvent(el) });
-      if (o.type.startsWith('faceplate:')) {
-        const ft = getFaceplate(o.type.slice('faceplate:'.length));
-        if ((ft?.events ?? []).length) secs.push({ id: 'fpev', title: 'События', render: (el: HTMLElement) => this.renderInstanceEvents(el, ft!) });
-      }
       secs.push({ id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) });
       return { sections: secs };
     }
@@ -1187,19 +1204,6 @@ class ScreenEditor implements EditorInstance {
     const props = (o.props ??= {});
     const spec = typeOf(o.type)?.props ?? [];
     const blocks: TemplateResult[] = [];
-    if (o.type.startsWith('faceplate:')) {
-      const type = getFaceplate(o.type.slice('faceplate:'.length));
-      const rows = (type?.variables ?? []).map((v) => {
-        const tags = [...this.tagTypes].filter(([, dt]) => dt === v.dataType).map(([n]) => n);
-        const cur = String(o.bindings?.[v.name] ?? '');
-        return html`<label class="viz-row"><span>${v.name} (${v.dataType})</span>
-          <select @change=${(e: Event) => this.setBinding(o, v.name, (e.target as HTMLSelectElement).value)}>
-            <option value="" ?selected=${cur === ''}>— не выбран —</option>
-            ${tags.map((t) => html`<option value=${t} ?selected=${cur === t}>${t}</option>`)}
-          </select></label>`;
-      });
-      blocks.push(group('look:bind', 'Привязки переменных', rows, 'viz-tgroup-title'));
-    }
     // свойства типа, сгруппированные как в TIA Portal: «Заливка», «Контур», «Линия»
     const grouped = new Map<string, typeof spec>();
     for (const s of spec) {
@@ -1293,10 +1297,33 @@ class ScreenEditor implements EditorInstance {
       (act as Record<string, unknown>)[key] = value;
       this.revision++; this.changed();
     }
+  /** Подвкладка «Интерфейс» экземпляра faceplate: привязки переменных типа к тегам проекта. */
+  private renderBindings(el: HTMLElement): void {
+    const o = this.doc.objects[this.primary];
+    if (!o) { render(html``, el); return; }
+    const type = getFaceplate(o.type.slice('faceplate:'.length));
+    const rows = (type?.variables ?? []).map((v) => {
+      const tags = [...this.tagTypes].filter(([, dt]) => dt === v.dataType).map(([n]) => n);
+      const cur = String(o.bindings?.[v.name] ?? '');
+      return html`<label class="viz-row"><span>${v.name} (${v.dataType})</span>
+        <select @change=${(e: Event) => this.setBinding(o, v.name, (e.target as HTMLSelectElement).value)}>
+          <option value="" ?selected=${cur === ''}>— не выбран —</option>
+          ${tags.map((t) => html`<option value=${t} ?selected=${cur === t}>${t}</option>`)}
+        </select></label>`;
+    });
+    render(html`<div class="viz-props">
+      ${rows.length ? group('look:bind', 'Привязки переменных', rows, 'viz-tgroup-title') : html`<div class="viz-props mute">У типа нет переменных</div>`}
+    </div>`, el);
+  }
+  /** Подвкладка без содержимого (как «Анимации» и «Тексты» в портале, пока не поддержаны моделью). */
+  protected renderEmptyTab(el: HTMLElement): void {
+    render(html`<div class="viz-props mute">Нет данных</div>`, el);
+  }
   /** События интерфейса экземпляра faceplate: действия экземпляра на события, объявленные типом. */
   private renderInstanceEvents(el: HTMLElement, type: FaceplateType): void {
     const o = this.doc.objects[this.primary];
     if (!o) { render(html``, el); return; }
+    if (!(type.events ?? []).length) { render(html`<div class="viz-props mute">В типе нет событий интерфейса</div>`, el); return; }
     render(html`<div class="viz-props">
       ${(type.events ?? []).map((ev) => {
         const act = o.events?.[ev.name]?.[0];
@@ -1626,10 +1653,10 @@ class FaceplateEditor extends ScreenEditor {
   private removeEvent(i: number): void {
     this.commit(() => { (this.typeDoc.events ?? []).splice(i, 1); });
   }
-  private typePanel(): TemplateResult {
+  /** Подвкладка «Интерфейс» типа: переменные и привязки свойств выбранного объекта. */
+  private renderTypeInterface(el: HTMLElement): void {
     const o = this.doc.objects[this.primary];
-    const sources = this.eventSources();
-    return html`<div style="display:flex;flex-direction:column;gap:4px">
+    render(html`<div style="display:flex;flex-direction:column;gap:4px">
       <div class="viz-tgroup-title">Переменные</div>
       ${this.typeDoc.variables.map((v, i) => html`<div class="viz-row">
         <input .value=${v.name} @change=${(e: Event) => this.renameVariable(v.name, (e.target as HTMLInputElement).value)}>
@@ -1642,22 +1669,6 @@ class FaceplateEditor extends ScreenEditor {
         while (this.typeDoc.variables.some((v) => v.name === `var${n}`)) n++;
         this.typeDoc.variables.push({ name: `var${n}`, dataType: 'String', default: '' });
       })}>Добавить переменную</button>
-      <div class="viz-tgroup-title">События</div>
-      ${(this.typeDoc.events ?? []).map((ev, i) => {
-        const kinds = sources.find((s) => s.name === ev.item)?.kinds ?? [];
-        return html`<div class="viz-row">
-          <input .value=${ev.name} title="Имя события в интерфейсе типа" @change=${(e: Event) => this.updateEvent(i, { name: (e.target as HTMLInputElement).value })}>
-          <select @change=${(e: Event) => this.updateEvent(i, { item: (e.target as HTMLSelectElement).value })}>
-            ${!sources.some((s) => s.name === ev.item) ? html`<option value=${ev.item} ?selected=${true}>${ev.item}</option>` : nothing}
-            ${sources.map((s) => html`<option value=${s.name} ?selected=${s.name === ev.item}>${s.name}</option>`)}
-          </select>
-          <select @change=${(e: Event) => this.updateEvent(i, { event: (e.target as HTMLSelectElement).value })}>
-            ${!kinds.includes(ev.event) ? html`<option value=${ev.event} ?selected=${true}>${ev.event}</option>` : nothing}
-            ${kinds.map((k) => html`<option value=${k} ?selected=${k === ev.event}>${k}</option>`)}
-          </select>
-          <button title="Удалить событие" @click=${() => this.removeEvent(i)}>×</button></div>`;
-      })}
-      <button @click=${() => this.addEvent()}>Добавить событие</button>
       ${o ? html`<div class="viz-tgroup-title">Привязки свойств</div>
         ${(() => {
           const keys = ['props.fill', 'props.source', 'props.text', 'events.click[0].tag'];
@@ -1674,12 +1685,40 @@ class FaceplateEditor extends ScreenEditor {
               ${opts.map((x) => html`<option value=${x.value} ?selected=${cur === x.value}>${x.label}</option>`)}</select></label>`;
           });
         })()}` : nothing}
-    </div>`;
+    </div>`, el);
   }
-  override properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {
-    const sections = super.properties().sections;
-    sections.unshift({ id: 'faceplate', title: 'Faceplate', render: (el) => render(this.typePanel(), el) });
-    return { sections };
+  /** Подвкладка «События» типа: объявления событий интерфейса. */
+  private renderTypeEvents(el: HTMLElement): void {
+    const sources = this.eventSources();
+    render(html`<div style="display:flex;flex-direction:column;gap:4px">
+      <div class="viz-tgroup-title">События</div>
+      ${(this.typeDoc.events ?? []).map((ev, i) => {
+        const kinds = sources.find((s) => s.name === ev.item)?.kinds ?? [];
+        return html`<div class="viz-row">
+          <input .value=${ev.name} title="Имя события в интерфейсе типа" @change=${(e: Event) => this.updateEvent(i, { name: (e.target as HTMLInputElement).value })}>
+          <select @change=${(e: Event) => this.updateEvent(i, { item: (e.target as HTMLSelectElement).value })}>
+            ${!sources.some((s) => s.name === ev.item) ? html`<option value=${ev.item} ?selected=${true}>${ev.item}</option>` : nothing}
+            ${sources.map((s) => html`<option value=${s.name} ?selected=${s.name === ev.item}>${s.name}</option>`)}
+          </select>
+          <select @change=${(e: Event) => this.updateEvent(i, { event: (e.target as HTMLSelectElement).value })}>
+            ${!kinds.includes(ev.event) ? html`<option value=${ev.event} ?selected=${true}>${ev.event}</option>` : nothing}
+            ${kinds.map((k) => html`<option value=${k} ?selected=${k === ev.event}>${k}</option>`)}
+          </select>
+          <button title="Удалить событие" @click=${() => this.removeEvent(i)}>×</button></div>`;
+      })}
+      <button @click=${() => this.addEvent()}>Добавить событие</button>
+    </div>`, el);
+  }
+  override properties(): { tabs?: Array<{ id: string; title: string }>; sections: Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> } {
+    // тип faceplate — подвкладки как в TIA Portal: Свойства | Интерфейс | Анимации | События | Тексты
+    const base = super.properties().sections.map((s) => ({ ...s, tab: 'props' }));
+    return { tabs: FP_TABS, sections: [
+      ...base,
+      { id: 'faceplate', title: 'Переменные', tab: 'iface', render: (el: HTMLElement) => this.renderTypeInterface(el) },
+      { id: 'anim', title: 'Анимации', tab: 'anim', render: (el: HTMLElement) => this.renderEmptyTab(el) },
+      { id: 'fpev', title: 'События', tab: 'events', render: (el: HTMLElement) => this.renderTypeEvents(el) },
+      { id: 'texts', title: 'Тексты', tab: 'texts', render: (el: HTMLElement) => this.renderEmptyTab(el) },
+    ] };
   }
 }
 

@@ -213,6 +213,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     assert.equal(await page.locator('[data-cmd="viz:faceplate.create"]').count(), 0, 'команды создания списка faceplate нет');
     await createFaceplate(page, 'TestAO');
     assert.equal(await page.locator('[data-cmd="viz:faceplate.list"]').count(), 0, 'кнопки Faceplate в редакторе экрана нет');
+    await page.click('#props-tabs [data-ptab=iface]');
     await page.waitForSelector('#props-body .viz-tgroup-title:has-text("Переменные")', { timeout: 5000 });
     // тип сразу виден в панели «Библиотеки» проекта (черновик), без «Сохранить»
     await page.evaluate(() => window.dispatchEvent(new Event('eng-library-changed')));
@@ -274,9 +275,17 @@ describe('viz в Engineering', { concurrency: false }, () => {
   it('T019: создание переменной и привязка свойства в редакторе типа', async () => {
     const { page, ctx } = await openVizProject(browser, st, 'Виз-T019');
     await createFaceplate(page, 'VarFP');
+    // нижняя панель типа — подвкладки как в TIA Portal
+    assert.deepEqual(await page.locator('#props-tabs .st').allInnerTexts(), ['Свойства', 'Интерфейс', 'Анимации', 'События', 'Тексты'], 'подвкладки типа как в портале');
+    await page.click('#props-tabs [data-ptab=iface]');
     await page.waitForSelector('#props-body .viz-tgroup-title:has-text("Переменные")', { timeout: 5000 });
+    await page.click('#props-tabs [data-ptab=events]');
     await page.waitForSelector('#props-body .viz-tgroup-title:has-text("События")', { timeout: 5000 });
     assert.equal(await page.locator('#props-body .viz-tgroup-title:has-text("Окно")').count(), 0, 'настроек окон у типа нет');
+    await page.click('#props-tabs [data-ptab=anim]');
+    await page.waitForSelector('#props-body .viz-props.mute:has-text("Нет данных")', { timeout: 5000 });
+    await page.click('#props-tabs [data-ptab=texts]');
+    await page.waitForSelector('#props-body .viz-props.mute:has-text("Нет данных")', { timeout: 5000 });
     // FR-001: редактор типа использует тот же холст/палитру/инспектор, что и редактор окна.
     assert.ok(await page.locator('.pane:not(.hidden) .viz-canvas scada-screen').count(), 'холст ScreenEditor в редакторе типа');
     assert.ok(await page.locator('.pane:not(.hidden) .viz-toolbar button[title="На передний план слоя"]').count(), 'выравнивание и слои доступны в редакторе типа');
@@ -305,9 +314,10 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await page.click(item);
     await page.waitForSelector('[data-act="insert"]:has-text("Вставить в редактор")', { timeout: 5000 });
     await page.click('[data-act="insert"]');
-    // вставленный экземпляр выделен: у него есть раздел «Внешний вид» с привязками переменных faceplate
-    await page.waitForSelector('#props .pnav .pn:has-text("Внешний вид")', { timeout: 5000 });
-    await page.click('#props .pnav .pn:has-text("Внешний вид")');
+    // вставленный экземпляр выделен: подвкладки как в портале, привязки переменных — на «Интерфейс»
+    await page.waitForSelector('#props-tabs [data-ptab=iface]', { timeout: 5000 });
+    assert.deepEqual(await page.locator('#props-tabs .st').allInnerTexts(), ['Свойства', 'Интерфейс', 'Анимации', 'События', 'Тексты'], 'подвкладки экземпляра как в портале');
+    await page.click('#props-tabs [data-ptab=iface]');
     await page.waitForSelector('#props-body .viz-tgroup-title:has-text("Привязки переменных")', { timeout: 5000 });
     let draft = '';
     for (let i = 0; i < 40; i++) {
@@ -419,6 +429,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await page.waitForSelector(item, { timeout: 8000 });
     await page.dblclick(item);
     await page.waitForSelector('.tab[data-tab="viz:faceplate:DraftFP"]', { timeout: 8000 });
+    await page.click('#props-tabs [data-ptab=iface]');
     await page.waitForSelector('#props-body .viz-tgroup-title:has-text("Переменные")', { timeout: 5000 });
     assert.ok(existsSync(join(st.dir, 'data/projects', 'Виз-T049/draft/library/faceplate/DraftFP.json')), 'тип лежит только в черновике');
     await ctx.close();
