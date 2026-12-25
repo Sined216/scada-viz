@@ -19,7 +19,12 @@ export interface ScreenObject {
   layer?: number;
   props?: Record<string, unknown>;
   dynamics?: Record<string, Dynamics>;
-  events?: { click?: Action[] };
+  /**
+   * События объекта: ключ — имя события, значение — действия.
+   * У обычных объектов событие 'click' (клик по объекту); у экземпляра faceplate — имена событий
+   * интерфейса типа (кнопка внутри окна выбрасывает клик наружу).
+   */
+  events?: Record<string, Action[]>;
   /** Привязки свойств к внутренним переменным faceplate. */
   bindings?: PropertyBindings;
   /** Требуемый уровень доступа (как в WinCC): целое 0…1000; 0 или нет поля — доступно всем. */
@@ -59,26 +64,32 @@ export interface InternalVariable {
   default?: unknown;
   comment?: string;
 }
-/** Окно faceplate: холст с общим набором внутренних переменных. */
-export interface FaceplateWindow {
-  id: string;
-  title: string;
-  kind: string;
+/** Событие интерфейса faceplate: имя события наружу → событие объекта внутри окна. */
+export interface FaceplateEvent {
+  /** Имя события в интерфейсе типа (его видит экземпляр: events[имя]). */
+  name: string;
+  /** Имя объекта внутри окна, чьё событие выбрасывается наружу. */
+  item: string;
+  /** Вид события объекта: 'click' у кнопки, имя события интерфейса у вложенного экземпляра. */
+  event: string;
+  comment?: string;
+}
+/** Тип faceplate v3: одно окно с внутренними переменными и событиями интерфейса; живёт в библиотеке проекта. */
+export interface FaceplateType {
+  name: string;
+  formatVersion: 3;
+  version: number;
+  variables: InternalVariable[];
   width: number;
   height: number;
   objects: ScreenObject[];
-}
-/** Тип faceplate v2: окно с внутренними переменными; живёт в библиотеке проекта. */
-export interface FaceplateType {
-  name: string;
-  formatVersion: 2;
-  version: number;
-  variables: InternalVariable[];
-  windows: FaceplateWindow[];
+  /** События интерфейса: клики внутренних объектов, доступные экземпляру снаружи. */
+  events?: FaceplateEvent[];
   origin?: { library: string; item: string; version: number };
-  /** Устаревшие поля формата v1 — только для миграции. */
+  /** Устаревшие поля форматов v1/v2 — только для миграции. */
   interface?: { dataType: string; params: Array<{ key: string; label: string; default?: unknown }> };
-  views?: Array<FaceplateWindow>;
+  views?: Array<{ id?: string; title?: string; kind?: string; width?: number; height?: number; objects?: ScreenObject[] }>;
+  windows?: Array<{ id?: string; title?: string; kind?: string; width?: number; height?: number; objects?: ScreenObject[] }>;
 }
 /** Карта привязок экземпляра: имя внутренней переменной → путь тега ПЛК. */
 export type InstanceBindings = Record<string, string>;

@@ -14,15 +14,13 @@ test('faceplate из выделения: ссылки на теги удаляю
   const { type, instance } = groupIntoFaceplate('Group', objects);
   assert.deepEqual(type.variables, [{ name: 'value', dataType: 'String', default: '' }]);
   assert.deepEqual(validateFaceplate(type), []);
-  const win = type.windows[0];
-  assert.equal(win.kind, 'icon');
   // габарит: x 40…250, y 30…90 → окно 210×60, начало в (40, 30)
-  assert.deepEqual([win.width, win.height], [210, 60]);
+  assert.deepEqual([type.width, type.height], [210, 60]);
   assert.equal(instance.x, 40);
   assert.equal(instance.y, 30);
   assert.equal(instance.type, 'faceplate:Group');
   assert.equal(instance.bindings, undefined, 'экземпляр без привязок');
-  const [r, v, b, btn] = win.objects;
+  const [r, v, b, btn] = type.objects;
   assert.deepEqual([r.x, r.y], [0, 0]);
   assert.deepEqual([v.x, v.y], [20, 10]);
   // тег свойства удалён, остальные свойства на месте
@@ -46,9 +44,9 @@ test('вложенный экземпляр: его привязки к тега
     { name: 'fp', type: 'faceplate:Valve', x: 10, y: 10, bindings: { open: 'Line1.ValveOpen', cmd: 'Line1.ValveCmd' } },
   ];
   const { type, instance } = groupIntoFaceplate('Line', objects);
-  assert.equal(type.windows[0].objects[0].bindings, undefined);
+  assert.equal(type.objects[0].bindings, undefined);
   assert.equal(instance.bindings, undefined);
-  assert.deepEqual(type.windows[0].objects[0], { name: 'fp', type: 'faceplate:Valve', x: 0, y: 0 });
+  assert.deepEqual(type.objects[0], { name: 'fp', type: 'faceplate:Valve', x: 0, y: 0 });
   assert.deepEqual(validateFaceplate(type), []);
 });
 
@@ -61,7 +59,7 @@ test('выделение без тегов: тип проходит провер
   assert.deepEqual(type.variables, [{ name: 'value', dataType: 'String', default: '' }]);
   assert.equal(instance.bindings, undefined);
   assert.deepEqual(validateFaceplate(type), []);
-  assert.deepEqual(type.windows[0].objects[1], { name: 't', type: 'base:text', x: 0, y: 40, props: { text: 'Насос' } });
+  assert.deepEqual(type.objects[1], { name: 't', type: 'base:text', x: 0, y: 40, props: { text: 'Насос' } });
 });
 
 test('выражение в динамике остаётся как есть', () => {
@@ -70,8 +68,8 @@ test('выражение в динамике остаётся как есть', 
       dynamics: { fill: { kind: 'expression', source: 'x > 0 ? "#0f0" : "#f00"' } } },
   ];
   const { type } = groupIntoFaceplate('Expr', objects);
-  assert.equal(type.windows[0].objects[0].dynamics?.fill?.source, 'x > 0 ? "#0f0" : "#f00"');
-  assert.equal('source' in (type.windows[0].objects[0].props ?? {}), false);
+  assert.equal(type.objects[0].dynamics?.fill?.source, 'x > 0 ? "#0f0" : "#f00"');
+  assert.equal('source' in (type.objects[0].props ?? {}), false);
 });
 
 test('много тегов в выделении — не ошибка: переменные не создаются', () => {
@@ -80,6 +78,6 @@ test('много тегов в выделении — не ошибка: пер�
   }));
   const { type } = groupIntoFaceplate('Many', objects);
   assert.equal(type.variables.length, 1);
-  assert.equal(type.windows[0].objects.every((o) => !('source' in (o.props ?? {}))), true);
+  assert.equal(type.objects.every((o) => !('source' in (o.props ?? {}))), true);
   assert.deepEqual(validateFaceplate(type), []);
 });

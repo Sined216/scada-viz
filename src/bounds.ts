@@ -1,8 +1,8 @@
 import { measureLineInk } from './measure.js';
 // Габариты объектов на холсте. Экземпляр faceplate занимает на экране ровно область
-// содержимого своего окна-значка: пустые поля окна, в котором тип редактировался, в размер не входят.
-import { faceplateWindow, getFaceplate } from './faceplates.js';
-import type { FaceplateWindow, ScreenObject } from './model.js';
+// содержимого своего окна: пустые поля окна, в котором тип редактировался, в размер не входят.
+import { getFaceplate } from './faceplates.js';
+import type { ScreenObject } from './model.js';
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
@@ -22,12 +22,12 @@ export function textBox(text: string, size: number, bold = false, font = 'Segoe 
 export function objectSize(o: ScreenObject, depth = 0): { w: number; h: number } {
   if (o.type.startsWith('faceplate:')) {
     const name = o.type.slice('faceplate:'.length);
-    const win = faceplateWindow(name, 'icon');
-    // Нет типа или окна-значка — рендерер рисует диагностический прямоугольник 240×60.
-    if (!win) return { w: 240, h: 60 };
-    const b = depth < MAX_DEPTH ? windowContentBounds(win, depth + 1) : null;
+    const type = getFaceplate(name);
+    // Нет типа — рендерер рисует диагностический прямоугольник 240×60.
+    if (!type) return { w: 240, h: 60 };
+    const b = depth < MAX_DEPTH ? contentBounds(type.objects ?? [], depth + 1) : null;
     // Пустое окно (или превышена вложенность) — размер окна, чтобы экземпляр оставался выделяемым.
-    return b ? { w: b.w, h: b.h } : { w: win.width, h: win.height };
+    return b ? { w: b.w, h: b.h } : { w: type.width, h: type.height };
   }
   if (o.type === 'base:text') {
     // «Подгонять под текст» (fit) — размер объекта по содержимому; выключено — по width/height.
@@ -58,9 +58,9 @@ export function objectRect(o: ScreenObject, depth = 0): Rect {
 }
 
 /** Объединённые габариты содержимого окна faceplate в координатах окна; null — окно пустое. */
-export function windowContentBounds(win: FaceplateWindow, depth = 0): Rect | null {
+export function contentBounds(objects: ScreenObject[], depth = 0): Rect | null {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const o of win.objects ?? []) {
+  for (const o of objects ?? []) {
     const r = objectRect(o, depth);
     if (r.x < minX) minX = r.x;
     if (r.y < minY) minY = r.y;
@@ -71,9 +71,8 @@ export function windowContentBounds(win: FaceplateWindow, depth = 0): Rect | nul
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
-/** Габариты экземпляра faceplate: содержимое окна-значка (без пустых полей окна). */
+/** Габариты экземпляра faceplate: содержимое окна (без пустых полей окна). */
 export function faceplateContentRect(name: string): Rect | null {
   const type = getFaceplate(name);
-  const win = type?.windows?.find((w) => w.kind === 'icon') ?? type?.windows?.[0];
-  return win ? windowContentBounds(win) : null;
+  return type ? contentBounds(type.objects ?? []) : null;
 }

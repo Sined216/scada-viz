@@ -1,7 +1,7 @@
 // Каталог типов faceplate: зеркало раздела viz — один источник графики для редактора и оператора.
 // В библиотеке проекта тип — элемент библиотеки (kind 'faceplate', payload — документ типа);
 // в зеркале modules/viz/faceplates/<имя>.json — сам документ типа. Чтение понимает оба формата.
-import { setExtraObjectTypes, type FaceplateType, type FaceplateWindow, type ObjectType } from './model.js';
+import { setExtraObjectTypes, type FaceplateType, type ObjectType } from './model.js';
 import { migrateLegacyType, validateFaceplate, type ValidationIssue } from './validate.js';
 
 export const FACEPLATES_PREFIX = 'modules/viz/faceplates/';
@@ -33,7 +33,7 @@ export function faceplateRequires(type: FaceplateType): Array<{ kind: string; na
 }
 
 export function faceplateComment(type: FaceplateType): string {
-  return `Faceplate ${type.name} (${type.windows?.length ?? 0} окон)`;
+  return `Faceplate ${type.name}`;
 }
 
 /** Документ типа → элемент библиотеки проекта (запись только в этом формате). */
@@ -55,7 +55,7 @@ export function unwrapFaceplate(raw: unknown): FaceplateType | null {
   if (r.kind === FACEPLATE_KIND && r.payload && typeof r.payload === 'object' && !Array.isArray(r.payload)) {
     return r.payload as FaceplateType;
   }
-  // старый формат: файл библиотеки сам был документом типа (v2 или v003 с views/interface)
+  // старый формат: файл библиотеки сам был документом типа (v3, v2 с windows или v1 с views/interface)
   if (typeof r.name === 'string' && ('formatVersion' in r || 'windows' in r || 'views' in r || 'interface' in r)) {
     return raw as FaceplateType;
   }
@@ -110,8 +110,3 @@ export async function loadScadaTypes(list: (prefix: string) => Promise<Array<{ p
 
 export function getFaceplate(name: string): FaceplateType | undefined { return catalog.get(name); }
 export function allFaceplates(): FaceplateType[] { return [...catalog.values()].sort((a, b) => a.name.localeCompare(b.name)); }
-
-/** Окно строго по kind; при отсутствии нужного окна вызывающий показывает диагностику. */
-export function faceplateWindow(name: string, kind: string): FaceplateWindow | undefined {
-  return catalog.get(name)?.windows?.find((w) => w.kind === kind);
-}

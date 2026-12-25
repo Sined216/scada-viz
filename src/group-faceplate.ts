@@ -1,7 +1,7 @@
 // Сборка faceplate из выделенных на экране объектов: ссылки объектов на теги удаляются —
 // тип получается без привязок к тегам, экземпляр вставляется на экран без привязок.
 import { objectRect } from './bounds.js';
-import type { FaceplateType, FaceplateWindow, ScreenObject } from './model.js';
+import type { FaceplateType, ScreenObject } from './model.js';
 
 export interface GroupResult {
   type: FaceplateType;
@@ -13,6 +13,7 @@ export interface GroupResult {
 function stripTags(o: ScreenObject): void {
   if (o.type.startsWith('faceplate:')) {
     delete o.bindings;
+    delete o.events;
     return;
   }
   if (o.props && 'source' in o.props) delete o.props.source;
@@ -27,7 +28,7 @@ function stripTags(o: ScreenObject): void {
 
 export function groupIntoFaceplate(name: string, selected: ScreenObject[]): GroupResult {
   if (!selected.length) throw new Error('не выбрано ни одного объекта');
-  // габарит выделения: окно-значок нового типа — ровно содержимое, без пустых полей
+  // габарит выделения: окно нового типа — ровно содержимое, без пустых полей
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const o of selected) {
     const r = objectRect(o);
@@ -49,11 +50,10 @@ export function groupIntoFaceplate(name: string, selected: ScreenObject[]): Grou
   });
 
   // тип без переменных не проходит проверку (1…50) — одна пустая переменная, как у пустого типа из библиотеки
-  const win: FaceplateWindow = { id: 'icon', title: 'Значок', kind: 'icon', width, height, objects };
   const type: FaceplateType = {
-    name, formatVersion: 2, version: 1,
+    name, formatVersion: 3, version: 1,
     variables: [{ name: 'value', dataType: 'String', default: '' }],
-    windows: [win],
+    width, height, objects,
   };
   const instance: ScreenObject = { name, type: `faceplate:${name}`, x: x0, y: y0, layer: 0 };
   return { type, instance };

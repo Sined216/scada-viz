@@ -5,13 +5,13 @@ import { exportFaceplate, importFaceplate } from '../src/library-kind.js';
 import type { FaceplateType } from '../src/model.js';
 
 const type: FaceplateType = {
-  name: 'AnalogOutput', formatVersion: 2, version: 1,
+  name: 'AnalogOutput', formatVersion: 3, version: 1,
   variables: [{ name: 'rValue', dataType: 'Real' }, { name: 'ao', dataType: 'udtHMI_AnalogOutput_aV1' }],
-  windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [] }],
+  width: 240, height: 150, objects: [],
 };
 
 const wrapped = (doc: FaceplateType, version = doc.version): LibraryItemDoc => ({
-  kind: 'faceplate', name: doc.name, version, comment: `Faceplate ${doc.name} (${doc.windows.length} окон)`, payload: doc,
+  kind: 'faceplate', name: doc.name, version, comment: `Faceplate ${doc.name}`, payload: doc,
 });
 
 function ctxWith(files: Record<string,string>): EditorContext {
@@ -32,7 +32,7 @@ test('export: старый сырой документ в библиотеке �
   assert.equal(items[0].kind, 'faceplate');
   assert.equal(items[0].name, 'AnalogOutput');
   assert.equal(items[0].version, 1);
-  assert.equal(items[0].comment, 'Faceplate AnalogOutput (1 окон)');
+  assert.equal(items[0].comment, 'Faceplate AnalogOutput');
   assert.deepEqual(items[0].payload, type);
   assert.deepEqual(items[0].requires, [{ kind: 'type', name: 'udtHMI_AnalogOutput_aV1' }]);
 });

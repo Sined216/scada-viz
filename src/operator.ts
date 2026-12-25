@@ -1,10 +1,10 @@
 // Операторский хост runtime: вход → список экранов → показ с живыми значениями по WebSocket ядра (/ws).
 // Это клиентская часть модуля viz, раздаётся ядром из /modules/viz/<ver>/client/operator.html.
-import { mountScreen, collectTagPaths, collectFaceplatePaths } from './renderer.js';
+import { mountScreen, collectTagPaths } from './renderer.js';
 import { setCatalogFromSection } from './faceplates.js';
 import { validateSection } from './validate.js';
 import { fieldKey, nestedFromKeys } from './udt.js';
-import type { InstanceBindings, ScreenModel, TagSource, TagValue } from './model.js';
+import type { ScreenModel, TagSource, TagValue } from './model.js';
 
 interface WsHandle { tags: TagSource; subscribePaths(paths: string[]): Promise<void>; close(): void }
 
@@ -161,7 +161,6 @@ const el = <T extends HTMLElement>(id: string): T => document.getElementById(id)
 
 type Mounted = { dispose(): void; setLevel(level: number): void };
 let current: Mounted | undefined;
-let control: Mounted | undefined;
 let wsHandle: WsHandle | undefined;
 
 /** Текущий уровень доступа пользователя (из /api/session и WS session). */
@@ -171,12 +170,9 @@ let pendingAction: { required: number; run: () => void } | undefined;
 function applyLevel(level: number): void {
   userLevel = Number.isFinite(level) ? level : 0;
   current?.setLevel(userLevel);
-  control?.setLevel(userLevel);
 }
 
 function showLogin(required?: number): void {
-  // Окно управления faceplate — position:fixed поверх страницы; закрываем, чтобы форма входа не оказалась под ним.
-  closeControl();
   // Обычный вход (без требования уровня) сбрасывает отложенное действие.
   if (required === undefined) pendingAction = undefined;
   el('login').hidden = false;
@@ -243,31 +239,8 @@ async function login(): Promise<void> {
   }
 }
 
-/** Открыть окно управления с привязками внутренних переменных экземпляра. */
-async function openControl(typeName: string, bindings: InstanceBindings): Promise<void> {
-  if (!wsHandle) return;
-  control?.dispose();
-  el('err').textContent = '';
-  try { await wsHandle.subscribePaths(collectFaceplatePaths(typeName, 'control', bindings)); }
-  catch (e) { el('err').textContent = `не удалось подписаться на теги окна управления: ${e instanceof Error ? e.message : String(e)}`; }
-  const overlay = el('fpOverlay');
-  overlay.hidden = false;
-  el('fpTitle').textContent = `Управление: ${typeName}`;
-  const host = el('fpControl');
-  host.innerHTML = '';
-  control = mountScreen(host, { name: 'faceplate', width: 320, height: 220, objects: [] }, wsHandle.tags, {
-    faceplate: { name: typeName, kind: 'control', bindings },
-    onWriteError: (t, e) => { el('err').textContent = `Запись тега ${t} не выполнена: ${e?.message ?? e}`; },
-    level: userLevel,
-    onNeedLevel: (required, run) => needLevel(required, run),
-  });
-}
-function closeControl(): void { control?.dispose(); control = undefined; el('fpOverlay').hidden = true; }
-(window as any).closeFaceplateControl = closeControl;
-
 async function openScreen(name: string): Promise<void> {
   el('err').textContent = '';
-  closeControl();
   const section = await api('/api/sections/viz');
   setCatalogFromSection(section);
   let tagTypes: Record<string, string> = {};
@@ -290,7 +263,6 @@ async function openScreen(name: string): Promise<void> {
   await wsHandle.subscribePaths(paths);
   current = mountScreen(el('canvas'), model, wsHandle.tags, {
     onWriteError: (tag, e) => { el('err').textContent = `Запись тега ${tag} не выполнена: ${e?.message ?? e}`; },
-    onFaceplateClick: (typeName, bindings) => { void openControl(typeName, bindings).catch((e) => { el('err').textContent = e instanceof Error ? e.message : String(e); }); },
     level: userLevel,
     onNeedLevel: (required, run) => needLevel(required, run),
   });

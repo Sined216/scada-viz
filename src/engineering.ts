@@ -2,11 +2,11 @@
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type DialogAnswer, type DialogSpec, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
-import { setObjectLevel, typeOf, type FaceplateType, type FaceplateWindow, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
+import { setObjectLevel, typeOf, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, renameVarRefs, validateFaceplate } from './validate.js';
 import { fieldLeaves, refRoot, sampleUdt, type ScadaTypeDoc } from './udt.js';
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
-import { emptyType, emptyWindow } from './faceplate-editor.js';
+import { emptyType } from './faceplate-editor.js';
 import { faceplateLibraryKind, exportFaceplate } from './library-kind.js';
 import { objectSize } from './bounds.js';
 import { groupIntoFaceplate } from './group-faceplate.js';
@@ -1055,6 +1055,10 @@ class ScreenEditor implements EditorInstance {
       if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', render: (el: HTMLElement) => this.renderStyle(el) });
       secs.push({ id: 'common', title: 'Общие', render: (el: HTMLElement) => this.renderGeneral(el) });
       if (o.type === 'base:button' && (o.events?.click ?? []).length) secs.push({ id: 'ev', title: 'Событие: клик', render: (el: HTMLElement) => this.renderEvent(el) });
+      if (o.type.startsWith('faceplate:')) {
+        const ft = getFaceplate(o.type.slice('faceplate:'.length));
+        if ((ft?.events ?? []).length) secs.push({ id: 'fpev', title: 'События', render: (el: HTMLElement) => this.renderInstanceEvents(el, ft!) });
+      }
       secs.push({ id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) });
       return { sections: secs };
     }
@@ -1289,6 +1293,32 @@ class ScreenEditor implements EditorInstance {
       (act as Record<string, unknown>)[key] = value;
       this.revision++; this.changed();
     }
+  /** События интерфейса экземпляра faceplate: действия экземпляра на события, объявленные типом. */
+  private renderInstanceEvents(el: HTMLElement, type: FaceplateType): void {
+    const o = this.doc.objects[this.primary];
+    if (!o) { render(html``, el); return; }
+    render(html`<div class="viz-props">
+      ${(type.events ?? []).map((ev) => {
+        const act = o.events?.[ev.name]?.[0];
+        return html`<div class="viz-tgroup-title">${ev.name}${ev.comment ? ` — ${ev.comment}` : ''}</div>
+          <label class="viz-row"><span>Тег записи</span><input placeholder="Тег или переменная типа" .value=${act?.tag ?? ''} @input=${(e: Event) => this.setInstanceEvent(o, ev.name, 'tag', (e.target as HTMLInputElement).value)}></label>
+          <label class="viz-row"><span>Значение</span><input placeholder="1" .value=${act ? String(act.value) : ''} @input=${(e: Event) => this.setInstanceEvent(o, ev.name, 'value', (e.target as HTMLInputElement).value)}></label>`;
+      })}
+    </div>`, el);
+  }
+  private setInstanceEvent(o: ScreenObject, name: string, key: 'tag' | 'value', value: string): void {
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    const events = (o.events ??= {});
+    if (key === 'tag' && !value.trim()) {
+      delete events[name];
+      if (!Object.keys(events).length) delete o.events;
+    } else {
+      const list = (events[name] ??= []);
+      const act = list[0] ?? (list[0] = { action: 'setTag', tag: '', value: '' });
+      if (key === 'tag') act.tag = value.trim(); else act.value = value;
+    }
+    this.revision++; this.changed();
+  }
   private setField(o: ScreenObject, key: string, value: unknown): void {
     const apply = () => {
       (o as unknown as Record<string, unknown>)[key] = value;
@@ -1333,7 +1363,6 @@ class ScreenEditor implements EditorInstance {
 /** Редактор типа faceplate: тот же холст, палитра, инспектор, слои и выравнивание, что у обычного окна. */
 class FaceplateEditor extends ScreenEditor {
   private typeDoc: FaceplateType = emptyType('');
-  private winIndex = 0;
   private scadaTypes: string[] = [];
   private typeDocs = new Map<string, ScadaTypeDoc>();
   private typeUndo: string[] = [];
@@ -1341,7 +1370,6 @@ class FaceplateEditor extends ScreenEditor {
   private lastTypeJson = '';
   private get typePath(): string { return `${LIBRARY_PREFIX}${this.name}.json`; }
   private get mirrorPath(): string { return `${FACEPLATES_PREFIX}${this.name}.json`; }
-  private get win(): FaceplateWindow | undefined { return this.typeDoc.windows[this.winIndex]; }
   constructor(ctx: EditorContext, name: string) {
     super(ctx, name, { path: `${LIBRARY_PREFIX}${name}.json`, pattern: /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/ });
   }
@@ -1380,12 +1408,11 @@ class FaceplateEditor extends ScreenEditor {
     const raw = content ? this.parseType(content) : emptyType(this.name);
     this.typeDoc = raw;
     this.typeDoc.variables ??= [];
-    this.typeDoc.windows ??= [];
-    if (!this.typeDoc.windows.length) this.typeDoc.windows.push(emptyWindow(1));
+    this.typeDoc.events ??= [];
     this.base = f?.version ?? null;
     this.revision = dirty ? 1 : 0;
     window.addEventListener('viz-faceplate-saved', this.onFaceplateSaved);
-    this.applyWindow();
+    this.applyType();
     this.lastTypeJson = JSON.stringify(this.typeDoc);
     this.ctx.setDirty(dirty);
     upsertCatalog([this.typeDoc]);
@@ -1393,26 +1420,23 @@ class FaceplateEditor extends ScreenEditor {
     this.bindDrop();
     return this;
   }
-  /** Активное окно типа становится документом ScreenEditor — весь холст работает без дублирования. */
-  private applyWindow(): void {
-    const w = this.win;
-    if (!w) return;
-    w.width = w.width || 320;
-    w.height = w.height || 220;
-    this.doc = { name: this.name, width: w.width, height: w.height, background: '#0e141a', objects: w.objects };
+  /** Единственное окно типа становится документом ScreenEditor — весь холст работает без дублирования. */
+  private applyType(): void {
+    this.typeDoc.width = this.typeDoc.width || 320;
+    this.typeDoc.height = this.typeDoc.height || 220;
+    this.typeDoc.objects ??= [];
+    this.doc = { name: this.name, width: this.typeDoc.width, height: this.typeDoc.height, background: '#0e141a', objects: this.typeDoc.objects };
     this.normalizeLayers();
-    w.objects = this.doc.objects;
+    this.typeDoc.objects = this.doc.objects;
     this.sel.clear();
   }
-  private syncWindow(): void {
-    const w = this.win;
-    if (!w) return;
-    w.objects = this.doc.objects;
-    w.width = this.doc.width;
-    w.height = this.doc.height;
+  private syncType(): void {
+    this.typeDoc.objects = this.doc.objects;
+    this.typeDoc.width = this.doc.width;
+    this.typeDoc.height = this.doc.height;
   }
   protected override changed(): void {
-    this.syncWindow();
+    this.syncType();
     const json = JSON.stringify(this.typeDoc);
     if (this.lastTypeJson && json !== this.lastTypeJson) {
       this.typeUndo.push(this.lastTypeJson);
@@ -1425,8 +1449,7 @@ class FaceplateEditor extends ScreenEditor {
   }
   private restoreType(json: string): void {
     this.typeDoc = JSON.parse(json) as FaceplateType;
-    this.winIndex = Math.min(this.winIndex, Math.max(0, this.typeDoc.windows.length - 1));
-    this.applyWindow();
+    this.applyType();
     this.lastTypeJson = json;
     this.revision++;
     this.changed();
@@ -1443,13 +1466,12 @@ class FaceplateEditor extends ScreenEditor {
     this.typeUndo.push(JSON.stringify(this.typeDoc));
     this.restoreType(s);
   }
-  override snapshot(): unknown { return { doc: this.doc, type: this.typeDoc, winIndex: this.winIndex }; }
+  override snapshot(): unknown { return { doc: this.doc, type: this.typeDoc }; }
   override restore(s: unknown): void {
-    const v = s as { type?: FaceplateType; winIndex?: number } | null;
+    const v = s as { type?: FaceplateType } | null;
     if (!v?.type) return;
     this.typeDoc = v.type;
-    this.winIndex = v.winIndex ?? 0;
-    this.applyWindow();
+    this.applyType();
     this.revision++;
     this.changed();
   }
@@ -1458,10 +1480,9 @@ class FaceplateEditor extends ScreenEditor {
     const f = await this.ctx.project.read(this.typePath);
     const raw = f ? this.parseType(f.content) : emptyType(this.name);
     this.typeDoc = raw;
-    this.winIndex = 0;
     this.typeUndo = []; this.typeRedo = [];
     this.base = f?.version ?? null;
-    this.applyWindow();
+    this.applyType();
     this.lastTypeJson = JSON.stringify(this.typeDoc);
     upsertCatalog([this.typeDoc]);
     this.savedRevision = this.revision;
@@ -1469,7 +1490,7 @@ class FaceplateEditor extends ScreenEditor {
     this.paint();
   }
   override async save(): Promise<void> {
-    this.syncWindow();
+    this.syncType();
     const json = JSON.stringify(this.typeDoc);
     if (this.revision === this.savedRevision && json === this.lastTypeJson) return; // правок нет
     const issues = validateFaceplate(this.typeDoc).filter((i) => i.level === 'error');
@@ -1491,32 +1512,6 @@ class FaceplateEditor extends ScreenEditor {
     upsertCatalog([this.typeDoc]);
     window.dispatchEvent(new CustomEvent('viz-faceplate-saved', { detail: { name: this.name, version: this.typeDoc.version } }));
   }
-  reveal(ref: string): void {
-    const id = ref.split('#').pop();
-    const i = this.typeDoc.windows.findIndex((w) => w.id === id);
-    if (i >= 0) { this.syncWindow(); this.winIndex = i; this.applyWindow(); this.paint(); }
-  }
-  private switchWindow(i: number): void {
-    if (i === this.winIndex || !this.typeDoc.windows[i]) return;
-    this.syncWindow();
-    this.winIndex = i;
-    this.applyWindow();
-    this.paint();
-    this.ctx.propsChanged();
-  }
-  private addWindow(): void {
-    this.commit(() => {
-      this.typeDoc.windows.push(emptyWindow(this.typeDoc.windows.length + 1));
-      this.winIndex = this.typeDoc.windows.length - 1;
-      this.applyWindow();
-    });
-  }
-  protected override view(): TemplateResult {
-    return html`<div style="display:flex;gap:4px;align-items:center;padding:4px 6px;border-bottom:1px solid #263642">
-      ${this.typeDoc.windows.map((w, i) => html`<button class=${i === this.winIndex ? 'on' : ''} @click=${() => this.switchWindow(i)}>${w.title}</button>`)}
-      <button title="${this.ctx.t('faceplate.addView')}" @click=${() => this.addWindow()}>+</button>
-    </div>${super.view()}`;
-  }
   private renameVariable(oldName: string, newName: string): void {
     if (!oldName || oldName === newName) return;
     if (!newName || this.typeDoc.variables.some((v) => v.name === newName)) {
@@ -1526,7 +1521,7 @@ class FaceplateEditor extends ScreenEditor {
     this.commit(() => {
       const v = this.typeDoc.variables.find((x) => x.name === oldName);
       if (v) v.name = newName;
-      for (const w of this.typeDoc.windows) for (const o of w.objects) renameVarRefs(o, oldName, newName);
+      for (const o of this.typeDoc.objects ?? []) renameVarRefs(o, oldName, newName);
     });
     void this.ctx.project.list('modules/viz/screens/').then(async (files) => {
       for (const f of files) {
@@ -1546,10 +1541,10 @@ class FaceplateEditor extends ScreenEditor {
     const v = this.typeDoc.variables[index];
     if (!v) return;
     const used: string[] = [];
-    for (const w of this.typeDoc.windows) for (const o of w.objects) {
-      for (const [property, variable] of Object.entries(o.bindings ?? {})) if (refRoot(variable) === v.name) used.push(`${w.title} → ${o.name}.${property}`);
-      if (typeof o.props?.source === 'string' && refRoot(o.props.source) === v.name) used.push(`${w.title} → ${o.name}.props.source`);
-      for (const ev of o.events?.click ?? []) if (ev.tag && refRoot(ev.tag) === v.name) used.push(`${w.title} → ${o.name}.click`);
+    for (const o of this.typeDoc.objects ?? []) {
+      for (const [property, variable] of Object.entries(o.bindings ?? {})) if (refRoot(variable) === v.name) used.push(`${o.name}.${property}`);
+      if (typeof o.props?.source === 'string' && refRoot(o.props.source) === v.name) used.push(`${o.name}.props.source`);
+      for (const list of Object.values(o.events ?? {})) for (const ev of list ?? []) if (ev.tag && refRoot(ev.tag) === v.name) used.push(`${o.name}.click`);
     }
     if (used.length) {
       this.ctx.messages.post({ level: 'error', source: 'Визуализация',
@@ -1579,9 +1574,61 @@ class FaceplateEditor extends ScreenEditor {
     }
     return out;
   }
+  /** Объекты окна, которые могут выбрасывать событие: кнопка (click) и экземпляр faceplate с объявленными событиями. */
+  private eventSources(): Array<{ name: string; kinds: string[] }> {
+    const out: Array<{ name: string; kinds: string[] }> = [];
+    for (const o of this.typeDoc.objects ?? []) {
+      if (o.type === 'base:button') out.push({ name: o.name, kinds: ['click'] });
+      else if (o.type.startsWith('faceplate:')) {
+        const nested = getFaceplate(o.type.slice('faceplate:'.length));
+        const kinds = (nested?.events ?? []).map((e) => e.name).filter(Boolean);
+        if (kinds.length) out.push({ name: o.name, kinds });
+      }
+    }
+    return out;
+  }
+  private addEvent(): void {
+    const src = this.eventSources()[0];
+    if (!src) {
+      this.ctx.messages.post({ level: 'warning', source: 'Визуализация', text: 'в окне нет объекта с событием: добавьте кнопку или экземпляр faceplate с событиями' });
+      return;
+    }
+    this.commit(() => {
+      const list = (this.typeDoc.events ??= []);
+      let n = list.length + 1;
+      while (list.some((e) => e.name === `event${n}`)) n++;
+      list.push({ name: `event${n}`, item: src.name, event: src.kinds[0] });
+    });
+  }
+  private updateEvent(i: number, patch: Partial<FaceplateEvent>): void {
+    this.commit(() => {
+      const list = this.typeDoc.events ?? [];
+      const ev = list[i];
+      if (!ev) return;
+      if (patch.name !== undefined) {
+        const name = patch.name.trim();
+        if (!name || list.some((x, k) => k !== i && x.name === name)) {
+          this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: 'недопустимое или повторное имя события' });
+          this.paint();
+          return;
+        }
+        ev.name = name;
+      }
+      if (patch.item !== undefined) {
+        ev.item = patch.item;
+        const kinds = this.eventSources().find((s) => s.name === patch.item)?.kinds ?? [];
+        if (!kinds.includes(ev.event)) ev.event = kinds[0] ?? '';
+      }
+      if (patch.event !== undefined) ev.event = patch.event;
+      if (patch.comment !== undefined) { if (patch.comment) ev.comment = patch.comment; else delete ev.comment; }
+    });
+  }
+  private removeEvent(i: number): void {
+    this.commit(() => { (this.typeDoc.events ?? []).splice(i, 1); });
+  }
   private typePanel(): TemplateResult {
-    const w = this.win;
     const o = this.doc.objects[this.primary];
+    const sources = this.eventSources();
     return html`<div style="display:flex;flex-direction:column;gap:4px">
       <div class="viz-tgroup-title">Переменные</div>
       ${this.typeDoc.variables.map((v, i) => html`<div class="viz-row">
@@ -1595,16 +1642,28 @@ class FaceplateEditor extends ScreenEditor {
         while (this.typeDoc.variables.some((v) => v.name === `var${n}`)) n++;
         this.typeDoc.variables.push({ name: `var${n}`, dataType: 'String', default: '' });
       })}>Добавить переменную</button>
-      ${w ? html`<div class="viz-tgroup-title">Окно</div>
-        <label>Id <input .value=${w.id} @change=${(e: Event) => {
-          const value = (e.target as HTMLInputElement).value;
-          if (!value.trim() || this.typeDoc.windows.some((x) => x !== w && x.id === value)) { this.ctx.messages.post({ level: 'error', source: 'Визуализация', text: 'недопустимый или повторный id окна' }); this.paint(); return; }
-          this.commit(() => { w.id = value; });
-        }}></label>
-        <label>Заголовок <input .value=${w.title} @change=${(e: Event) => this.commit(() => { w.title = (e.target as HTMLInputElement).value; })}></label>
-        <label>Назначение <input .value=${w.kind ?? ''} @change=${(e: Event) => this.commit(() => { w.kind = (e.target as HTMLInputElement).value; })}></label>
-        ${o ? html`<div class="viz-tgroup-title">Привязки свойств</div>
-          ${['props.fill', 'props.source', 'props.text', 'events.click[0].tag'].map((prop) => {
+      <div class="viz-tgroup-title">События</div>
+      ${(this.typeDoc.events ?? []).map((ev, i) => {
+        const kinds = sources.find((s) => s.name === ev.item)?.kinds ?? [];
+        return html`<div class="viz-row">
+          <input .value=${ev.name} title="Имя события в интерфейсе типа" @change=${(e: Event) => this.updateEvent(i, { name: (e.target as HTMLInputElement).value })}>
+          <select @change=${(e: Event) => this.updateEvent(i, { item: (e.target as HTMLSelectElement).value })}>
+            ${!sources.some((s) => s.name === ev.item) ? html`<option value=${ev.item} ?selected=${true}>${ev.item}</option>` : nothing}
+            ${sources.map((s) => html`<option value=${s.name} ?selected=${s.name === ev.item}>${s.name}</option>`)}
+          </select>
+          <select @change=${(e: Event) => this.updateEvent(i, { event: (e.target as HTMLSelectElement).value })}>
+            ${!kinds.includes(ev.event) ? html`<option value=${ev.event} ?selected=${true}>${ev.event}</option>` : nothing}
+            ${kinds.map((k) => html`<option value=${k} ?selected=${k === ev.event}>${k}</option>`)}
+          </select>
+          <button title="Удалить событие" @click=${() => this.removeEvent(i)}>×</button></div>`;
+      })}
+      <button @click=${() => this.addEvent()}>Добавить событие</button>
+      ${o ? html`<div class="viz-tgroup-title">Привязки свойств</div>
+        ${(() => {
+          const keys = ['props.fill', 'props.source', 'props.text', 'events.click[0].tag'];
+          // у вложенного экземпляра — его события интерфейса: действие внешнего типа для события внутреннего
+          if (o.type.startsWith('faceplate:')) for (const ev of getFaceplate(o.type.slice('faceplate:'.length))?.events ?? []) keys.push(`events.${ev.name}[0].tag`);
+          return keys.map((prop) => {
             const cur = String(o.bindings?.[prop] ?? '');
             const opts = this.varRefOptions();
             // значение привязки, которого нет среди полей (устаревшая ссылка), показываем отдельной опцией, чтобы не терялось
@@ -1613,8 +1672,8 @@ class FaceplateEditor extends ScreenEditor {
             <select @change=${(e: Event) => this.setTypeBinding(prop, (e.target as HTMLSelectElement).value)}>
               <option value="" ?selected=${cur === ''}>— нет —</option>
               ${opts.map((x) => html`<option value=${x.value} ?selected=${cur === x.value}>${x.label}</option>`)}</select></label>`;
-          })}` : nothing}
-      ` : nothing}
+          });
+        })()}` : nothing}
     </div>`;
   }
   override properties(): { sections: Array<{ id: string; title: string; render(el: HTMLElement): void }> } {

@@ -1,33 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FaceplateType, FaceplateWindow, ScreenObject } from '../src/model.js';
+import type { FaceplateType, ScreenObject } from '../src/model.js';
 import { setCatalog } from '../src/faceplates.js';
-import { objectSize, windowContentBounds } from '../src/bounds.js';
-
-const win = (objects: ScreenObject[]): FaceplateWindow => ({
-  id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects,
-});
+import { contentBounds, objectSize } from '../src/bounds.js';
 
 const type = (name: string, objects: ScreenObject[], width = 240, height = 150): FaceplateType => ({
-  name, formatVersion: 2, version: 1,
+  name, formatVersion: 3, version: 1,
   variables: [{ name: 'value', dataType: 'String', default: '' }],
-  windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width, height, objects }],
+  width, height, objects,
 });
 
 test('габариты содержимого окна — объединение рамок объектов, без пустых полей окна', () => {
-  const b = windowContentBounds(win([
+  const b = contentBounds([
     { name: 'r', type: 'base:rect', x: 30, y: 20, width: 60, height: 40 },
     { name: 'v', type: 'base:value', x: 30, y: 80, width: 80, height: 20, props: { source: 'x' } },
-  ]));
+  ]);
   assert.deepEqual(b, { x: 30, y: 20, w: 80, h: 80 });
 });
 
 test('пустое окно не имеет габаритов содержимого', () => {
-  assert.equal(windowContentBounds(win([])), null);
+  assert.equal(contentBounds([]), null);
 });
 
 test('линия входит в габариты по концам с учётом толщины', () => {
-  const b = windowContentBounds(win([{ name: 'l', type: 'base:line', x: 100, y: 50, width: -40, height: 30 }]));
+  const b = contentBounds([{ name: 'l', type: 'base:line', x: 100, y: 50, width: -40, height: 30 }]);
   assert.deepEqual(b, { x: 59.5, y: 49.5, w: 41, h: 31 });
 });
 

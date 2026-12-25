@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fieldKey, fieldLeaves, nestedFromKeys, pathValue, refRest, refRoot, sampleUdt, type ScadaTypeDoc } from '../src/udt.js';
-import { collectFaceplatePaths, collectTagPaths, makeCtx } from '../src/renderer.js';
+import { collectTagPaths, makeCtx } from '../src/renderer.js';
 import { evalBindingExpression } from '../src/expr.js';
 import { renameVarRefs, validateFaceplate } from '../src/validate.js';
 import { setCatalog } from '../src/faceplates.js';
@@ -81,24 +81,18 @@ test('UDT: старая плоская привязка и запись без �
 
 test('UDT: ссылки окна переводятся в пути тега, имя переменной не уходит в подписку', () => {
   const type: FaceplateType = {
-    name: 'AOFp', formatVersion: 2, version: 1,
+    name: 'AOFp', formatVersion: 3, version: 1,
     variables: [{ name: 'ao', dataType: 'udtHMI_AnalogOutput_aV1', default: 0 }],
-    windows: [{
-      id: 'icon', title: 'Значок', kind: 'icon', width: 200, height: 100,
-      objects: [
-        { name: 'val', type: 'base:value', x: 0, y: 0, bindings: { 'props.source': 'ao.rValue' } },
-        { name: 'mode', type: 'base:value', x: 0, y: 20, props: { source: 'ao.Speed.iMode' } },
-        { name: 'arr', type: 'base:value', x: 0, y: 40, props: { source: 'ao.aTemps[0]' } },
-        { name: 'lamp', type: 'base:rect', x: 0, y: 60, dynamics: { fill: { kind: 'expression', source: '{ao.rValue} >= 90 ? "#ff6b6b" : "#e6e6e6"' } } },
-        { name: 'btn', type: 'base:button', x: 0, y: 80, events: { click: [{ action: 'setTag', tag: 'ao.rValue', value: 25 }] } },
-      ],
-    }],
+    width: 200, height: 100,
+    objects: [
+      { name: 'val', type: 'base:value', x: 0, y: 0, bindings: { 'props.source': 'ao.rValue' } },
+      { name: 'mode', type: 'base:value', x: 0, y: 20, props: { source: 'ao.Speed.iMode' } },
+      { name: 'arr', type: 'base:value', x: 0, y: 40, props: { source: 'ao.aTemps[0]' } },
+      { name: 'lamp', type: 'base:rect', x: 0, y: 60, dynamics: { fill: { kind: 'expression', source: '{ao.rValue} >= 90 ? "#ff6b6b" : "#e6e6e6"' } } },
+      { name: 'btn', type: 'base:button', x: 0, y: 80, events: { click: [{ action: 'setTag', tag: 'ao.rValue', value: 25 }] } },
+    ],
   };
   setCatalog([type]);
-  const paths = collectFaceplatePaths('AOFp', 'icon', { ao: 'dbDataTest_AO01' });
-  assert.deepEqual([...paths].sort(), [
-    'dbDataTest_AO01', 'dbDataTest_AO01.Speed.iMode', 'dbDataTest_AO01.aTemps', 'dbDataTest_AO01.rValue',
-  ]);
   const screen: ScreenModel = {
     name: 'scr', width: 400, height: 300, objects: [
       { name: 'fp1', type: 'faceplate:AOFp', x: 0, y: 0, bindings: { ao: 'dbDataTest_AO01' } },
@@ -106,7 +100,9 @@ test('UDT: ссылки окна переводятся в пути тега, и
     ],
   };
   const screenPaths = collectTagPaths(screen);
-  assert.ok(screenPaths.includes('dbDataTest_AO01.rValue'));
+  for (const p of ['dbDataTest_AO01', 'dbDataTest_AO01.Speed.iMode', 'dbDataTest_AO01.aTemps', 'dbDataTest_AO01.rValue']) {
+    assert.ok(screenPaths.includes(p), `подписка на ${p}`);
+  }
   assert.ok(screenPaths.includes('dbDataTest_AO02.rValue'));
   assert.ok(!screenPaths.some((p) => p === 'ao' || p.startsWith('ao.')), 'имя переменной не подписывается');
   setCatalog([]);
@@ -134,16 +130,17 @@ test('UDT: поля вложенного типа и массив в списк�
 
 test('UDT: валидация принимает поля переменной и отклоняет неизвестный корень', () => {
   const doc = (): FaceplateType => ({
-    name: 'AOFp', formatVersion: 2, version: 1,
+    name: 'AOFp', formatVersion: 3, version: 1,
     variables: [{ name: 'ao', dataType: 'udtHMI_AnalogOutput_aV1', default: 0 }],
-    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 200, height: 100, objects: [
+    width: 200, height: 100,
+    objects: [
       { name: 'val', type: 'base:value', x: 0, y: 0, bindings: { 'props.source': 'ao.rValue' }, props: { source: 'ao.Speed.iMode' },
         events: { click: [{ action: 'setTag', tag: 'ao.rValue', value: 25 }] } },
-    ] }],
+    ],
   });
   assert.deepEqual(validateFaceplate(doc(), 'faceplates/AOFp.json'), []);
   const bad = doc();
-  const o = bad.windows[0].objects[0];
+  const o = bad.objects[0];
   o.bindings = { 'props.source': 'zz.rValue' };
   o.props = { source: 'zz.rValue' };
   o.events = { click: [{ action: 'setTag', tag: 'zz.rValue', value: 1 }] };

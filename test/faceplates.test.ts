@@ -5,25 +5,23 @@ import { getFaceplate, setCatalog, setCatalogFromSection, unwrapFaceplate, wrapF
 import { instanceState, migrateLegacyType, migrateInstanceBindings, renameBindings, validateFaceplate, validateSection } from '../src/validate.js';
 
 const doc = (): FaceplateType => ({
-  name: 'AnalogOutput', formatVersion: 2, version: 1,
+  name: 'AnalogOutput', formatVersion: 3, version: 1,
   variables: [
     { name: 'rValue', dataType: 'Real', default: 0 },
     { name: 'iMode', dataType: 'DInt', default: 1 },
     { name: 'color', dataType: 'String', default: '#fff' },
   ],
-  windows: [
-    { id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150,
-      objects: [{ name: 'val', type: 'base:value', x: 0, y: 0, bindings: { 'props.source': 'rValue' } }] },
-  ],
+  width: 240, height: 150,
+  objects: [{ name: 'val', type: 'base:value', x: 0, y: 0, bindings: { 'props.source': 'rValue' } }],
 });
 
-test('валидация корректного документа v2', () => {
+test('валидация корректного документа v3', () => {
   assert.deepEqual(validateFaceplate(doc(), 'faceplates/AnalogOutput.json'), []);
 });
 
 test('валидация отклоняет неизвестную переменную в привязке', () => {
   const bad = doc();
-  bad.windows[0].objects[0].bindings = { 'props.source': 'unknown' };
+  bad.objects[0].bindings = { 'props.source': 'unknown' };
   const issues = validateFaceplate(bad, 'faceplates/AnalogOutput.json');
   assert.ok(issues.some((i) => /неизвестная переменная/.test(i.message)));
 });
@@ -65,21 +63,40 @@ test('проверка раздела выявляет несовместиму�
   assert.ok(issues.some((i) => /несовместимая привязка/.test(i.message)));
 });
 
-test('миграция документа 003: параметры становятся переменными, виды — окнами', () => {
+test('миграция документа 003: параметры становятся переменными, вид — единственным окном v3', () => {
   const legacy = { name: 'Old', formatVersion: 1, version: 1,
     interface: { dataType: 'UdtAO', params: [{ key: 'title', label: 'Заголовок', default: 'AO' }] },
     views: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [] }] };
   const migrated = migrateLegacyType(legacy);
   assert.ok(migrated);
-  assert.equal(migrated.formatVersion, 2);
+  assert.equal(migrated.formatVersion, 3);
   assert.equal(migrated.variables[0].name, 'title');
-  assert.equal(migrated.windows[0].id, 'icon');
+  assert.equal(migrated.width, 240);
+  assert.equal(migrated.height, 150);
+  assert.deepEqual(migrated.objects, []);
+  assert.equal('windows' in migrated, false);
+});
+
+test('миграция v2: из окон берётся окно-значок, остальное отбрасывается', () => {
+  const legacy = { name: 'Old', formatVersion: 2, version: 1,
+    variables: [{ name: 'v', dataType: 'Real' }],
+    windows: [
+      { id: 'ctl', title: 'Управление', kind: 'control', width: 320, height: 220, objects: [{ name: 'b', type: 'base:button', x: 0, y: 0 }] },
+      { id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [{ name: 't', type: 'base:text', x: 1, y: 2 }] },
+    ],
+    events: [{ name: 'onStart', item: 'b', event: 'click' }] };
+  const migrated = migrateLegacyType(legacy);
+  assert.ok(migrated);
+  assert.equal(migrated.formatVersion, 3);
+  assert.deepEqual(migrated.objects.map((o) => o.name), ['t']);
+  assert.deepEqual([migrated.width, migrated.height], [240, 150]);
+  assert.deepEqual(migrated.events, [{ name: 'onStart', item: 'b', event: 'click' }]);
 });
 
 test('пустой props.source и пустая команда кнопки не считаются ошибкой', () => {
   const bad = doc();
-  bad.windows[0].objects[0].props = { source: '' };
-  bad.windows[0].objects[0].events = { click: [{ tag: '' }] } as any;
+  bad.objects[0].props = { source: '' };
+  bad.objects[0].events = { click: [{ tag: '' }] } as any;
   assert.deepEqual(validateFaceplate(bad, 'faceplates/AnalogOutput.json'), []);
 });
 
@@ -167,15 +184,13 @@ test('T055: faceplate write goes through existing TagSource.write pipeline', asy
   assert.equal(writes[0].value, 77);
 });
 
-test('T053: catalog update with 50 types × 5 windows × 20 objects under 2s', () => {
+test('T053: catalog update with 50 types × 20 objects under 2s', () => {
   const makeType = (i: number): FaceplateType => ({
-    name: `FP${i}`, formatVersion: 2, version: 1,
+    name: `FP${i}`, formatVersion: 3, version: 1,
     variables: [{ name: 'v', dataType: 'Real', default: 0 }],
-    windows: Array.from({ length: 5 }, (_, w) => ({
-      id: `w${w}`, title: `Окно ${w}`, kind: w === 0 ? 'icon' : 'control', width: 200, height: 100,
-      objects: Array.from({ length: 20 }, (_, o) => ({ name: `o${o}`, type: 'base:value', x: o * 10, y: 0,
-        bindings: { v: 'v' } })),
-    })),
+    width: 200, height: 100,
+    objects: Array.from({ length: 20 }, (_, o) => ({ name: `o${o}`, type: 'base:value', x: o * 10, y: 0,
+      bindings: { v: 'v' } })),
   });
   const all = Array.from({ length: 50 }, (_, i) => makeType(i));
   const start = performance.now();
@@ -184,7 +199,7 @@ test('T053: catalog update with 50 types × 5 windows × 20 objects under 2s', (
   all[49] = { ...all[49], version: 2 };
   setCatalog(all);
   const elapsed = performance.now() - start;
-  assert.ok(elapsed < 2000, `пересборка каталога 50×5×20 заняла ${elapsed.toFixed(0)}мс`);
+  assert.ok(elapsed < 2000, `пересборка каталога 50×20 заняла ${elapsed.toFixed(0)}мс`);
   assert.equal(getFaceplate('FP49')?.version, 2);
   setCatalog([]);
 });
@@ -209,7 +224,7 @@ test('T055: тип faceplate — элемент библиотеки с payload;
   assert.equal(item.kind, 'faceplate');
   assert.equal(item.name, 'AnalogOutput');
   assert.equal(item.version, 1);
-  assert.equal(item.comment, 'Faceplate AnalogOutput (1 окон)');
+  assert.equal(item.comment, 'Faceplate AnalogOutput');
   assert.deepEqual(item.payload, t);
   assert.deepEqual(item.requires, []);
   assert.deepEqual(unwrapFaceplate(JSON.parse(JSON.stringify(item))), t, 'обёрнутый элемент разворачивается в документ типа');
@@ -220,4 +235,49 @@ test('T055: тип faceplate — элемент библиотеки с payload;
     kind: 'faceplate', name: 'AnalogOutput', version: 4, comment: 'свой', payload: withUdt,
     requires: [{ kind: 'type', name: 'udtHMI_Drive_aV1' }],
   });
+});
+
+test('события интерфейса: объявление проверяется — объект, вид события, имя', () => {
+  const withBtn = (): FaceplateType => ({
+    ...doc(),
+    objects: [...doc().objects,
+      { name: 'btn', type: 'base:button', x: 0, y: 30, props: { text: 'Пуск' }, events: { click: [{ action: 'setTag', tag: 'iMode', value: 2 }] } }],
+    events: [{ name: 'onStart', item: 'btn', event: 'click' }],
+  });
+  assert.deepEqual(validateFaceplate(withBtn(), 'faceplates/AnalogOutput.json'), []);
+  const bad = withBtn();
+  bad.events = [
+    { name: 'onStart', item: 'nope', event: 'click' },
+    { name: 'onStart', item: 'val', event: 'click' },
+    { name: 'onVal', item: 'val', event: 'click' },
+    { name: 'плохое имя', item: 'btn', event: 'click' },
+  ];
+  const issues = validateFaceplate(bad, 'faceplates/AnalogOutput.json');
+  assert.ok(issues.some((i) => /объект «nope» не найден в окне/.test(i.message)), 'объект должен быть в окне');
+  assert.ok(issues.some((i) => /повторное имя события/.test(i.message)), 'имя события уникально');
+  assert.ok(issues.some((i) => /не выбрасывает событий наружу/.test(i.message)), 'не-кнопка не выбрасывает событий');
+  const wrongKind = withBtn();
+  wrongKind.events = [{ name: 'onStart', item: 'btn', event: 'press' }];
+  assert.ok(validateFaceplate(wrongKind, 'faceplates/AnalogOutput.json').some((i) => /только событие click/.test(i.message)));
+});
+
+test('события экземпляра: действие на объявленное событие допустимо, на чужое — ошибка', () => {
+  const type: FaceplateType = {
+    ...doc(),
+    objects: [...doc().objects,
+      { name: 'btn', type: 'base:button', x: 0, y: 30, props: { text: 'Пуск' }, events: { click: [{ action: 'setTag', tag: 'iMode', value: 2 }] } }],
+    events: [{ name: 'onStart', item: 'btn', event: 'click' }],
+  };
+  const section = {
+    'faceplates/AnalogOutput.json': type,
+    'screens/mnemo.json': { name: 'mnemo', width: 100, height: 100, objects: [
+      { name: 'fp1', type: 'faceplate:AnalogOutput', x: 0, y: 0,
+        events: {
+          onStart: [{ action: 'setTag', tag: 'AO_M', value: 1 }],
+          onOther: [{ action: 'setTag', tag: 'AO_M', value: 1 }],
+        } }] },
+  };
+  const issues = validateSection(section as any);
+  assert.ok(issues.some((i) => /событие «onOther» не объявлено в типе/.test(i.message)), 'чужое событие экземпляра отклоняется');
+  assert.ok(!issues.some((i) => /onStart/.test(i.message)), 'объявленное событие допустимо');
 });

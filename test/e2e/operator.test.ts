@@ -41,11 +41,11 @@ function makeProject(): string {
   writeFileSync(join(dir, 'modules/viz/screens/access.json'), JSON.stringify(screen, null, 2));
   // компактный faceplate: в окне-значке 240×150 один прямоугольник 60×40 в точке (30, 20)
   const compact = {
-    name: 'Compact', formatVersion: 2, version: 1,
+    name: 'Compact', formatVersion: 3, version: 1,
     variables: [{ name: 'v', dataType: 'Real', default: 0 }],
-    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [
+    width: 240, height: 150, objects: [
       { name: 'box', type: 'base:rect', x: 30, y: 20, width: 60, height: 40, props: { fill: '#123456', stroke: 'none' } },
-    ] }],
+    ],
   };
   writeFileSync(join(dir, 'modules/viz/faceplates/Compact.json'), JSON.stringify(compact, null, 2));
   writeFileSync(join(dir, 'library/faceplate/Compact.json'), JSON.stringify({
@@ -58,21 +58,24 @@ function makeProject(): string {
   writeFileSync(join(dir, 'modules/viz/screens/crop.json'), JSON.stringify(cropScreen, null, 2));
   // вложенный faceplate: экземпляр Inner внутри Outer привязан к переменной внешнего типа
   // (так выглядит тип, собранный из выделения, если в выделение попал существующий экземпляр)
+  // Inner объявляет событие onPlus (кнопка «Плюс»), Outer пробрасывает его дальше как onPlus
   const inner = {
-    name: 'Inner', formatVersion: 2, version: 1,
+    name: 'Inner', formatVersion: 3, version: 1,
     variables: [{ name: 'v', dataType: 'Real', default: 0 }],
-    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 120, height: 60, objects: [
+    width: 120, height: 60, objects: [
       { name: 'txt', type: 'base:value', x: 0, y: 0, width: 120, height: 24, props: { source: 'v', format: '%.1f', unit: '', size: 18 } },
       { name: 'btn', type: 'base:button', x: 0, y: 30, width: 80, height: 24, props: { text: 'Плюс' },
         events: { click: [{ action: 'setTag', tag: 'v', value: 43 }] } },
-    ] }],
+    ],
+    events: [{ name: 'onPlus', item: 'btn', event: 'click' }],
   };
   const outer = {
-    name: 'Outer', formatVersion: 2, version: 1,
+    name: 'Outer', formatVersion: 3, version: 1,
     variables: [{ name: 'level', dataType: 'Real', default: 0 }],
-    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 140, height: 80, objects: [
+    width: 140, height: 80, objects: [
       { name: 'inner', type: 'faceplate:Inner', x: 10, y: 10, bindings: { v: 'level' } },
-    ] }],
+    ],
+    events: [{ name: 'onPlus', item: 'inner', event: 'onPlus' }],
   };
   for (const t of [inner, outer]) {
     writeFileSync(join(dir, `modules/viz/faceplates/${t.name}.json`), JSON.stringify(t, null, 2));
@@ -80,15 +83,18 @@ function makeProject(): string {
       kind: 'faceplate', name: t.name, version: 1, comment: `Faceplate ${t.name}`, payload: t, requires: [],
     }, null, 2));
   }
+  // событие интерфейса onPlus экземпляра пишет тег NestVal=99 (после записи самой кнопки v=43)
   const nestedScreen = {
     name: 'Вложенный', width: 640, height: 360,
-    objects: [{ name: 'fp_nested', type: 'faceplate:Outer', x: 100, y: 80, bindings: { level: 'NestVal' } }],
+    objects: [{ name: 'fp_nested', type: 'faceplate:Outer', x: 100, y: 80, bindings: { level: 'NestVal' },
+      events: { onPlus: [{ action: 'setTag', tag: 'NestVal', value: 99 }] } }],
   };
   writeFileSync(join(dir, 'modules/viz/screens/nested.json'), JSON.stringify(nestedScreen, null, 2));
-  // кнопка окна управления faceplate требует уровень 50 (правка копии в каталоге теста, не demo-данных)
+  // кнопка внутри единственного окна faceplate требует уровень 50 (правка копии в каталоге теста, не demo-данных)
   const fpPath = join(dir, 'modules/viz/faceplates/AnalogOutput.json');
   const fp = JSON.parse(readFileSync(fpPath, 'utf8'));
-  fp.windows.find((w: any) => w.kind === 'control').objects.find((o: any) => o.name === 'btn_auto').level = 50;
+  fp.objects.push({ name: 'btn_auto', type: 'base:button', x: 12, y: 110, width: 120, height: 28, level: 50,
+    props: { text: 'Авто (1)' }, events: { click: [{ action: 'setTag', tag: 'iMode', value: 1 }] } });
   writeFileSync(fpPath, JSON.stringify(fp, null, 2));
   return dir;
 }
@@ -142,9 +148,7 @@ describe('окно оператора viz: требуемый уровень д�
     try {
       const page = await ctx.newPage();
       await page.goto(`${rt.api.url}/operator`);
-      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
-      assert.equal(await page.locator('#app').isHidden(), true, 'до входа окно приложения скрыто');
-      await login(page, 'oper');
+      // ядро открывает операторскую гостю (уровень 0) без формы входа
       await openAccessScreen(page);
 
       // объект без уровня выполняется сразу, форма входа не появляется
@@ -173,8 +177,6 @@ describe('окно оператора viz: требуемый уровень д�
     try {
       const page = await ctx.newPage();
       await page.goto(`${rt.api.url}/operator`);
-      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
-      await login(page, 'oper');
       await openAccessScreen(page);
       const before = tagValue(rt, 'AccessTag');
 
@@ -192,31 +194,28 @@ describe('окно оператора viz: требуемый уровень д�
     } finally { await ctx.close(); }
   });
 
-  it('кнопка с уровнем в окне управления faceplate: окно закрывается, форма входа видима; pendingAction переживает отказ', async () => {
+  it('кнопка с уровнем внутри экземпляра faceplate: форма входа видима, окна управления нет; pendingAction переживает отказ', async () => {
     const ctx: BrowserContext = await browser.newContext();
     try {
       const page = await ctx.newPage();
       await page.goto(`${rt.api.url}/operator`);
-      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
-      await login(page, 'oper');
       await openAccessScreen(page);
 
-      // открыть окно управления экземпляром faceplate (объект экрана без уровня)
-      await page.locator('#canvas').getByText('Аналоговый выход', { exact: true }).click();
-      await page.waitForSelector('#fpOverlay:not([hidden])', { timeout: 5000 });
-      const controlBtn = page.locator('#fpControl').getByText('Авто (1)', { exact: true });
+      // единственное окно экземпляра нарисовано на экране: клик по нему окно управления не открывает
+      const controlBtn = page.locator('#canvas').getByText('Авто (1)', { exact: true });
       await controlBtn.waitFor({ timeout: 5000 });
+      await page.locator('#canvas').getByText('Аналоговый выход', { exact: true }).click();
+      assert.equal(await page.locator('#fpOverlay').count(), 0, 'окна управления faceplate больше нет');
 
-      // у оператора (10) не хватает уровня 50: оверлей закрывается, форма входа не перекрыта
+      // у оператора (10) не хватает уровня 50: открывается форма входа, запись не выполнена
       await controlBtn.click();
       await page.waitForSelector('#login:not([hidden])', { timeout: 5000 });
-      assert.equal(await page.locator('#fpOverlay').isHidden(), true, 'окно управления закрыто перед формой входа');
       assert.equal((await page.locator('#loginRequired').textContent())?.trim(), 'Требуется уровень доступа: 50');
       const topId = await page.evaluate(() => {
         const b = document.getElementById('name')!.getBoundingClientRect();
         return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.id ?? '';
       });
-      assert.equal(topId, 'name', 'поле ввода формы входа не перекрыто оверлеем');
+      assert.equal(topId, 'name', 'поле ввода формы входа доступно');
       assert.equal(tagValue(rt, 'AccessMode'), 0, 'запись не выполнена до входа');
 
       // повторный вход оператором (10 < 50): отказ, но отложенное действие сохранено
@@ -224,11 +223,10 @@ describe('окно оператора viz: требуемый уровень д�
       await page.waitForFunction(() => document.querySelector('#loginError')?.textContent === 'Недостаточно прав', undefined, { timeout: 5000 });
       assert.equal(tagValue(rt, 'AccessMode'), 0, 'запись не выполнена при нехватке прав');
 
-      // администратор (1000 ≥ 50): отложенное действие выполняется, окно управления остаётся закрытым
+      // администратор (1000 ≥ 50): отложенное действие выполняется
       await login(page, 'admin');
       await page.waitForSelector('#app:not([hidden])', { timeout: 5000 });
       await waitTag(rt, 'AccessMode', 1);
-      assert.equal(await page.locator('#fpOverlay').isHidden(), true, 'окно управления осталось закрытым');
     } finally { await ctx.close(); }
   });
 
@@ -237,8 +235,6 @@ describe('окно оператора viz: требуемый уровень д�
     try {
       const page = await ctx.newPage();
       await page.goto(`${rt.api.url}/operator`);
-      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
-      await login(page, 'oper');
       await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
       await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'crop'), undefined, { timeout: 10000 });
       await page.selectOption('#screenList', 'crop');
@@ -264,13 +260,11 @@ describe('окно оператора viz: требуемый уровень д�
     } finally { await ctx.close(); }
   });
 
-  it('вложенный faceplate: переменная внешнего типа доходит до тега и принимает запись', async () => {
+  it('вложенный faceplate: переменная внешнего типа доходит до тега, событие внутренней кнопки выходит наружу', async () => {
     const ctx: BrowserContext = await browser.newContext();
     try {
       const page = await ctx.newPage();
       await page.goto(`${rt.api.url}/operator`);
-      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
-      await login(page, 'oper');
       await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
       await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'nested'), undefined, { timeout: 10000 });
       await page.selectOption('#screenList', 'nested');
@@ -282,14 +276,14 @@ describe('окно оператора viz: требуемый уровень д�
       });
       for (let i = 0; i < 100 && !(await shown()); i++) await page.waitForTimeout(50);
       assert.equal(await shown(), true, 'значение тега NestVal показано через переменные Outer → Inner');
-      // кнопка внутри Inner пишет в свою переменную v → level (Outer) → тег NestVal
+      // кнопка внутри Inner пишет v=43, затем событие onPlus (Inner → Outer → экран) пишет NestVal=99
       await page.locator('#canvas').getByText('Плюс', { exact: true }).click();
-      await waitTag(rt, 'NestVal', 43);
+      await waitTag(rt, 'NestVal', 99);
       let updated = false;
       for (let i = 0; i < 100 && !updated; i++) {
         updated = await page.evaluate(() => {
           const host = document.querySelector('#canvas scada-screen') as any;
-          return [...(host?.shadowRoot?.querySelectorAll('text') ?? [])].some((t: Element) => (t.textContent ?? '').includes('43.0'));
+          return [...(host?.shadowRoot?.querySelectorAll('text') ?? [])].some((t: Element) => (t.textContent ?? '').includes('99.0'));
         });
         if (!updated) await page.waitForTimeout(50);
       }

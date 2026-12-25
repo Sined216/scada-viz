@@ -1,4 +1,4 @@
-// Валидация faceplate v2: переменные, привязки свойств и тегов экземпляра.
+// Валидация faceplate v3: одно окно, внутренние переменные, привязки свойств, события интерфейса.
 // Ядро грузит раздел modules/viz без знания формата — проверка живёт в модуле.
 import type { FaceplateType, InstanceState, InternalVariable, ScreenModel, ScreenObject } from './model.js';
 import { refRoot } from './udt.js';
@@ -36,11 +36,11 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
     issues.push({ path, message: `имя типа «${d.name}» не совпадает с файлом «${m[1]}.json»`, level: 'error' });
   }
   if (!Number.isInteger(d.version) || (d.version ?? 0) < 1) issues.push({ path, message: 'version должен быть целым числом ≥ 1', level: 'error' });
-  if (Number(d.formatVersion) === 1) {
-    issues.push({ path, message: 'документ формата v1 требует миграции в библиотеку проекта', level: 'warning' });
+  if (Number(d.formatVersion) === 1 || Number(d.formatVersion) === 2) {
+    issues.push({ path, message: `документ формата v${String(d.formatVersion)} требует миграции в библиотеку проекта`, level: 'warning' });
     return issues;
   }
-  if (d.formatVersion !== 2) issues.push({ path, message: `неизвестная версия формата faceplate: ${String(d.formatVersion)}`, level: 'error' });
+  if (d.formatVersion !== 3) issues.push({ path, message: `неизвестная версия формата faceplate: ${String(d.formatVersion)}`, level: 'error' });
   const vars = d.variables ?? [];
   if (vars.length < 1 || vars.length > 50) issues.push({ path, message: 'количество внутренних переменных должно быть от 1 до 50', level: 'error' });
   const names = new Set<string>();
@@ -49,31 +49,44 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
     names.add(v.name);
     if (typeof v.dataType !== 'string' || !v.dataType.trim()) issues.push({ path, message: `переменная «${v.name}»: не задан тип SCADA`, level: 'error' });
   }
-  const windows = d.windows ?? [];
-  if (windows.length < 1 || windows.length > 5) issues.push({ path, message: 'количество окон должно быть от 1 до 5', level: 'error' });
-  const ids = new Set<string>();
-  for (const w of windows) {
-    const wp = `${path}:${String(w.id)}`;
-    if (!w.id || ids.has(w.id)) issues.push({ path: wp, message: `пустой или повторный id окна «${String(w.id)}»`, level: 'error' });
-    ids.add(w.id);
-    if (!(w.width >= 1) || !(w.height >= 1)) issues.push({ path: wp, message: 'размеры окна должны быть ≥ 1', level: 'error' });
-    const objNames = new Set<string>();
-    for (const o of w.objects ?? []) {
-      if (!o.name || objNames.has(o.name)) issues.push({ path: wp, message: `пустое или повторное имя объекта «${o.name}»`, level: 'error' });
-      objNames.add(o.name);
-      checkObjectLevel(o, wp, issues);
-      for (const variable of Object.values(o.bindings ?? {})) {
-        if (!names.has(refRoot(variable))) issues.push({ path: wp, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
-      }
-      const src = o.props?.source;
-      if (typeof src === 'string' && src.trim() && !src.startsWith('.') && !names.has(refRoot(src))) {
-        issues.push({ path: wp, message: `объект «${o.name}»: абсолютный источник «${src}»`, level: 'error' });
-      }
-      for (const ev of o.events?.click ?? []) {
+  if (!(Number(d.width) >= 1) || !(Number(d.height) >= 1)) issues.push({ path, message: 'размеры окна должны быть ≥ 1', level: 'error' });
+  const objects = Array.isArray(d.objects) ? d.objects : [];
+  const byName = new Map<string, ScreenObject>();
+  for (const o of objects) {
+    if (!o.name || byName.has(o.name)) issues.push({ path, message: `пустое или повторное имя объекта «${o.name}»`, level: 'error' });
+    byName.set(o.name, o);
+    checkObjectLevel(o, path, issues);
+    for (const variable of Object.values(o.bindings ?? {})) {
+      if (!names.has(refRoot(variable))) issues.push({ path, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
+    }
+    const src = o.props?.source;
+    if (typeof src === 'string' && src.trim() && !src.startsWith('.') && !names.has(refRoot(src))) {
+      issues.push({ path, message: `объект «${o.name}»: абсолютный источник «${src}»`, level: 'error' });
+    }
+    for (const [kind, list] of Object.entries(o.events ?? {})) {
+      for (const ev of list ?? []) {
         if (ev.tag && !ev.tag.startsWith('.') && !names.has(refRoot(ev.tag))) {
-          issues.push({ path: wp, message: `объект «${o.name}»: абсолютная запись «${ev.tag}»`, level: 'error' });
+          issues.push({ path, message: `объект «${o.name}»: абсолютная запись «${ev.tag}» (${kind})`, level: 'error' });
         }
       }
+    }
+  }
+  // события интерфейса: имя наружу → событие объекта внутри окна
+  const evNames = new Set<string>();
+  for (const ev of d.events ?? []) {
+    if (!ev.name || !NAME.test(ev.name) || evNames.has(ev.name)) {
+      issues.push({ path, message: `пустое, недопустимое или повторное имя события «${String(ev.name)}»`, level: 'error' });
+    }
+    evNames.add(ev.name);
+    const item = byName.get(ev.item);
+    if (!item) {
+      issues.push({ path, message: `событие «${ev.name}»: объект «${ev.item}» не найден в окне`, level: 'error' });
+      continue;
+    }
+    if (item.type === 'base:button') {
+      if (ev.event !== 'click') issues.push({ path, message: `событие «${ev.name}»: у кнопки «${ev.item}» есть только событие click`, level: 'error' });
+    } else if (!item.type.startsWith('faceplate:') || !ev.event) {
+      issues.push({ path, message: `событие «${ev.name}»: объект «${ev.item}» не выбрасывает событий наружу`, level: 'error' });
     }
   }
   return issues;
@@ -136,6 +149,14 @@ export function validateSection(
         issues.push({ path, message: `${path}: экземпляр «${o.name}»: несовместимая привязка переменной «${bad?.[0] ?? ''}» к тегу «${bad?.[1] ?? ''}» — требуется переназначение тега`, level: 'error' });
       }
       if (state === 'missingType') issues.push({ path, message: `${path}: экземпляр «${o.name}»: тип не найден`, level: 'error' });
+      const type = types.get(o.type.slice('faceplate:'.length));
+      if (type) {
+        for (const key of Object.keys(o.events ?? {})) {
+          if (!(type.events ?? []).some((e) => e.name === key)) {
+            issues.push({ path, message: `${path}: экземпляр «${o.name}»: событие «${key}» не объявлено в типе «${type.name}»`, level: 'error' });
+          }
+        }
+      }
     }
   }
   return issues;
@@ -176,10 +197,12 @@ export function renameVarRefs(o: ScreenObject, oldName: string, newName: string)
     const r = renameRef(o.props.source, oldName, newName);
     if (r !== null) { o.props!.source = r; changed = true; }
   }
-  for (const ev of o.events?.click ?? []) {
-    if (!ev.tag) continue;
-    const r = renameRef(ev.tag, oldName, newName);
-    if (r !== null) { ev.tag = r; changed = true; }
+  for (const list of Object.values(o.events ?? {})) {
+    for (const ev of list ?? []) {
+      if (!ev.tag) continue;
+      const r = renameRef(ev.tag, oldName, newName);
+      if (r !== null) { ev.tag = r; changed = true; }
+    }
   }
   for (const d of Object.values(o.dynamics ?? {})) {
     const next = d.source.replace(/\{([\w.$]+(?:\[\d+\])*)\}/g, (m, ref: string) => {
@@ -213,18 +236,34 @@ export function migrateInstanceBindings(
   return { ...instance, props, bindings };
 }
 
-/** Миграция документа 003: параметры → внутренние переменные, виды → окна. */
+/**
+ * Миграция старого документа типа в v3 (одно окно):
+ * v1 (003): параметры → внутренние переменные, виды → окна; v2: окна → одно окно.
+ * Из окон берётся окно-значок (kind 'icon'), иначе первое.
+ */
 export function migrateLegacyType(value: unknown): FaceplateType | null {
   const d = value as any;
-  if (!d || d.formatVersion !== 1 || !Array.isArray(d.views)) return null;
-  const variables: InternalVariable[] = (d.interface?.params ?? []).map((p: any) => ({
-    name: p.key, dataType: 'String', default: p.default, comment: p.label,
-  }));
+  if (!d || typeof d !== 'object' || Number(d.formatVersion) === 3) return null;
+  let variables: InternalVariable[];
+  let windows: Array<{ id?: string; kind?: string; width?: number; height?: number; objects?: ScreenObject[] }>;
+  if (d.formatVersion === 1) {
+    variables = (d.interface?.params ?? []).map((p: any) => ({
+      name: p.key, dataType: 'String', default: p.default, comment: p.label,
+    }));
+    windows = Array.isArray(d.views) ? d.views : [];
+  } else if (d.formatVersion === 2) {
+    variables = Array.isArray(d.variables) ? d.variables : [];
+    windows = Array.isArray(d.windows) ? d.windows : [];
+  } else return null;
   if (!variables.length) variables.push({ name: 'value', dataType: 'String' });
-  return {
-    name: String(d.name), formatVersion: 2, version: Number(d.version) || 1,
+  const win = windows.find((w) => w.kind === 'icon') ?? windows[0];
+  const out: FaceplateType = {
+    name: String(d.name), formatVersion: 3, version: Number(d.version) || 1,
     variables,
-    windows: d.views.map((v: any) => ({ id: String(v.id), title: String(v.title), kind: String(v.kind),
-      width: Number(v.width) || 240, height: Number(v.height) || 150, objects: v.objects ?? [] })),
+    width: Number(win?.width) || 240, height: Number(win?.height) || 150,
+    objects: Array.isArray(win?.objects) ? win.objects : [],
   };
+  if (Array.isArray(d.events) && d.events.length) out.events = d.events;
+  if (d.origin && typeof d.origin === 'object') out.origin = d.origin;
+  return out;
 }

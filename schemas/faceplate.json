@@ -1,13 +1,15 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Тип faceplate (окно с внутренними переменными, версия 2)",
+  "title": "Тип faceplate (одно окно с внутренними переменными и событиями интерфейса, версия 3)",
   "type": "object",
   "required": [
     "name",
     "formatVersion",
     "version",
     "variables",
-    "windows"
+    "width",
+    "height",
+    "objects"
   ],
   "properties": {
     "name": {
@@ -16,7 +18,7 @@
     },
     "formatVersion": {
       "type": "integer",
-      "const": 2
+      "const": 3
     },
     "version": {
       "type": "integer",
@@ -49,97 +51,95 @@
         "additionalProperties": false
       }
     },
-    "windows": {
+    "width": {
+      "type": "number",
+      "minimum": 1
+    },
+    "height": {
+      "type": "number",
+      "minimum": 1
+    },
+    "objects": {
       "type": "array",
-      "minItems": 1,
-      "maxItems": 5,
       "items": {
         "type": "object",
         "required": [
-          "id",
-          "title",
-          "kind",
-          "width",
-          "height",
-          "objects"
+          "name",
+          "type",
+          "x",
+          "y"
         ],
         "properties": {
-          "id": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "layer": {
+            "type": "number"
+          },
+          "props": {
+            "type": "object"
+          },
+          "dynamics": {
+            "type": "object"
+          },
+          "events": {
+            "type": "object",
+            "description": "У обычного объекта ('click') — действия записи тегов; у экземпляра faceplate — имена событий интерфейса типа."
+          },
+          "bindings": {
+            "type": "object"
+          },
+          "level": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "events": {
+      "type": "array",
+      "description": "События интерфейса: имя наружу → объект внутри окна → вид события (click у кнопки, имя события у вложенного экземпляра faceplate).",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "item",
+          "event"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+          },
+          "item": {
+            "type": "string"
+          },
+          "event": {
             "type": "string",
             "minLength": 1
           },
-          "title": {
+          "comment": {
             "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "icon",
-              "control"
-            ]
-          },
-          "width": {
-            "type": "number",
-            "minimum": 1
-          },
-          "height": {
-            "type": "number",
-            "minimum": 1
-          },
-          "objects": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "name",
-                "type",
-                "x",
-                "y"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "type": {
-                  "type": "string"
-                },
-                "x": {
-                  "type": "number"
-                },
-                "y": {
-                  "type": "number"
-                },
-                "width": {
-                  "type": "number"
-                },
-                "height": {
-                  "type": "number"
-                },
-                "layer": {
-                  "type": "number"
-                },
-                "props": {
-                  "type": "object"
-                },
-                "dynamics": {
-                  "type": "object"
-                },
-                "events": {
-                  "type": "object"
-                },
-                "bindings": {
-                  "type": "object"
-                },
-                "level": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 1000
-                }
-              },
-              "additionalProperties": false
-            }
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     "origin": {
@@ -160,12 +160,6 @@
           "type": "integer"
         }
       }
-    },
-    "interface": {
-      "type": "object"
-    },
-    "views": {
-      "type": "array"
     }
   },
   "additionalProperties": false

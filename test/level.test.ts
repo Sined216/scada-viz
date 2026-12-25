@@ -82,14 +82,14 @@ test('validateScreen: objects не массив — ошибка проверк�
 
 test('validateFaceplate: некорректный level объекта окна отклоняется', () => {
   const doc = {
-    name: 'F', formatVersion: 2, version: 1,
+    name: 'F', formatVersion: 3, version: 1,
     variables: [{ name: 'v', dataType: 'Real', default: 0 }],
-    windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150,
-      objects: [{ name: 'btn', type: 'base:button', x: 0, y: 0, level: 2000 }] }],
+    width: 240, height: 150,
+    objects: [{ name: 'btn', type: 'base:button', x: 0, y: 0, level: 2000 }],
   };
   const issues = validateFaceplate(doc, 'faceplates/F.json');
   assert.equal(issues.length, 1);
   assert.equal(issues[0].level, 'error');
   assert.equal(issues[0].message, 'объект «btn»: требуемый уровень доступа должен быть целым числом 0…1000');
-  assert.deepEqual(validateFaceplate({ ...doc, windows: [{ ...doc.windows[0], objects: [{ ...doc.windows[0].objects[0], level: 100 }] }] }, 'faceplates/F.json'), []);
+  assert.deepEqual(validateFaceplate({ ...doc, objects: [{ ...doc.objects[0], level: 100 }] }, 'faceplates/F.json'), []);
 });

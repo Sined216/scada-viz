@@ -246,7 +246,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     assert.equal(created.kind, 'faceplate', 'тип создан в рабочей версии элементом library-item');
     assert.equal(created.name, 'EditFP');
     assert.equal(created.version, 1);
-    assert.equal(created.comment, 'Faceplate EditFP (1 окон)');
+    assert.equal(created.comment, 'Faceplate EditFP');
     assert.equal(created.payload?.name, 'EditFP', 'payload — документ типа');
     assert.deepEqual(created.requires, []);
     assert.equal((JSON.parse(st.draft('Виз-T012', mirrorPath)) as any).kind, undefined, 'зеркало — сырой документ типа');
@@ -275,7 +275,8 @@ describe('viz в Engineering', { concurrency: false }, () => {
     const { page, ctx } = await openVizProject(browser, st, 'Виз-T019');
     await createFaceplate(page, 'VarFP');
     await page.waitForSelector('#props-body .viz-tgroup-title:has-text("Переменные")', { timeout: 5000 });
-    await page.waitForSelector('#props-body .viz-tgroup-title:has-text("Окно")', { timeout: 5000 });
+    await page.waitForSelector('#props-body .viz-tgroup-title:has-text("События")', { timeout: 5000 });
+    assert.equal(await page.locator('#props-body .viz-tgroup-title:has-text("Окно")').count(), 0, 'настроек окон у типа нет');
     // FR-001: редактор типа использует тот же холст/палитру/инспектор, что и редактор окна.
     assert.ok(await page.locator('.pane:not(.hidden) .viz-canvas scada-screen').count(), 'холст ScreenEditor в редакторе типа');
     assert.ok(await page.locator('.pane:not(.hidden) .viz-toolbar button[title="На передний план слоя"]').count(), 'выравнивание и слои доступны в редакторе типа');
@@ -514,11 +515,11 @@ describe('viz в Engineering', { concurrency: false }, () => {
 
   it('T047: двойной клик по типу faceplate в панели «Библиотеки» открывает редактор', async () => {
     const { page, ctx } = await openVizProject(browser, st, 'Виз-T047');
-    const typeDoc = { name: 'DblFP', formatVersion: 2, version: 1,
+    const typeDoc = { name: 'DblFP', formatVersion: 3, version: 1,
       variables: [{ name: 'value', dataType: 'String', default: '' }],
-      windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [] }] };
+      width: 240, height: 150, objects: [] };
     const mirror = JSON.stringify(typeDoc, null, 2) + '\n';
-    const libItem = { kind: 'faceplate', name: 'DblFP', version: 1, comment: 'Faceplate DblFP (1 окон)', payload: typeDoc, requires: [] };
+    const libItem = { kind: 'faceplate', name: 'DblFP', version: 1, comment: 'Faceplate DblFP', payload: typeDoc, requires: [] };
     // библиотека проекта живёт в рабочей версии (draft): файлы уже открытого проекта кладём туда
     const workDir = join(st.dir, 'data', 'projects', 'Виз-T047', 'draft');
     mkdirSync(join(workDir, 'library/faceplate'), { recursive: true });
@@ -546,11 +547,11 @@ describe('viz в Engineering', { concurrency: false }, () => {
   it('T056: экземпляр faceplate занимает на экране только содержимое окна-значка (рамка и попадание)', async () => {
     const { page, ctx } = await openVizProject(browser, st, 'Виз-T056');
     // тип: окно-значок 240×150, но содержимое — прямоугольник 60×40 в точке (30, 20)
-    const typeDoc = { name: 'CropFP', formatVersion: 2, version: 1,
+    const typeDoc = { name: 'CropFP', formatVersion: 3, version: 1,
       variables: [{ name: 'value', dataType: 'Real', default: 0 }],
-      windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 240, height: 150, objects: [
+      width: 240, height: 150, objects: [
         { name: 'box', type: 'base:rect', x: 30, y: 20, width: 60, height: 40, props: { fill: '#123456', stroke: 'none' } },
-      ] }] };
+      ] };
     const workDir = join(st.dir, 'data', 'projects', 'Виз-T056', 'draft');
     mkdirSync(join(workDir, 'library/faceplate'), { recursive: true });
     mkdirSync(join(workDir, 'modules/viz/faceplates'), { recursive: true });
@@ -664,14 +665,14 @@ describe('viz в Engineering', { concurrency: false }, () => {
     const type = lib.payload;
     assert.equal(type.name, 'GroupFP');
     assert.deepEqual(type.variables.map((v: any) => [v.name, v.dataType]), [['value', 'String']], 'переменных нет — одна пустая');
-    const win = type.windows[0];
-    assert.equal(win.kind, 'icon');
-    assert.deepEqual(win.objects.map((o: any) => [o.type, o.x, o.y]), [['base:rect', 0, 0], ['base:value', 160, 0]], 'объекты сдвинуты к габариту окна-значка');
-    assert.equal('source' in (win.objects[1].props ?? {}), false, 'ссылка на тег удалена из значения');
-    assert.deepEqual(win.objects[1].props, { format: '%.1f', unit: '', size: 18 }, 'остальные свойства значения на месте');
-    assert.equal(win.height, 60, 'высота окна-значка — по габариту содержимого');
+    assert.equal(type.formatVersion, 3, 'тип записан в формате v3 (одно окно)');
+    assert.equal('windows' in type, false, 'окон в типе нет');
+    assert.deepEqual(type.objects.map((o: any) => [o.type, o.x, o.y]), [['base:rect', 0, 0], ['base:value', 160, 0]], 'объекты сдвинуты к габариту окна');
+    assert.equal('source' in (type.objects[1].props ?? {}), false, 'ссылка на тег удалена из значения');
+    assert.deepEqual(type.objects[1].props, { format: '%.1f', unit: '', size: 18 }, 'остальные свойства значения на месте');
+    assert.equal(type.height, 60, 'высота окна — по габариту содержимого');
     const textW = objectSize({ name: 'v', type: 'base:value', x: 200, y: 40, props: { source: 'Tank.Level', format: '%.1f', unit: '', size: 18 } }).w;
-    assert.equal(win.width, Math.ceil(200 + textW - 40), 'ширина окна-значка — по габариту выделения');
+    assert.equal(type.width, Math.ceil(200 + textW - 40), 'ширина окна — по габариту выделения');
     // рамка выделения нового экземпляра — по содержимому окна-значка (без тега текст пуст, ширина оценки меньше)
     await page.waitForSelector('.pane:not(.hidden) .viz-overlay rect:not([data-handle])', { timeout: 5000 });
     const frame = await page.locator('.pane:not(.hidden) .viz-overlay rect:not([data-handle])').first().evaluate((r) => ({
