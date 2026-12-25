@@ -208,7 +208,14 @@ function injectStyles(): void {
 
 /** Экземпляр faceplate занимает ровно содержимое своего окна-значка: width/height не задают. */
 const isFaceplate = (o: ScreenObject): boolean => o.type.startsWith('faceplate:');
-/** Подвкладки нижней панели у faceplate — как в TIA Portal: «Свойства», «Интерфейс», «Анимации», «События», «Тексты». */
+/** Подвкладки нижней панели как в TIA Portal. У обычного объекта и экрана — «Свойства», «Анимации», «События», «Тексты». */
+const OBJ_TABS: Array<{ id: string; title: string }> = [
+  { id: 'props', title: 'Свойства' },
+  { id: 'anim', title: 'Анимации' },
+  { id: 'events', title: 'События' },
+  { id: 'texts', title: 'Тексты' },
+];
+/** У faceplate (экземпляра и типа) между «Свойствами» и «Анимациями» добавляется «Интерфейс». */
 const FP_TABS: Array<{ id: string; title: string }> = [
   { id: 'props', title: 'Свойства' },
   { id: 'iface', title: 'Интерфейс' },
@@ -1048,10 +1055,12 @@ class ScreenEditor implements EditorInstance {
 
   properties(): { tabs?: Array<{ id: string; title: string }>; sections: Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
+    const empty = (tab: string) => ({ id: tab, title: '', tab, render: (el: HTMLElement) => this.renderEmptyTab(el) });
     if (this.sel.size > 1) {
-      return { sections: [
-        { id: 'multi', title: 'Выделение', render: (el: HTMLElement) => this.renderMulti(el) },
-        { id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) },
+      return { tabs: OBJ_TABS, sections: [
+        { id: 'multi', title: 'Выделение', tab: 'props', render: (el: HTMLElement) => this.renderMulti(el) },
+        { id: 'access', title: 'Доступ', tab: 'props', render: (el: HTMLElement) => this.renderLevel(el) },
+        empty('anim'), empty('events'), empty('texts'),
       ] };
     }
     const p = this.primary;
@@ -1070,18 +1079,22 @@ class ScreenEditor implements EditorInstance {
           { id: 'texts', title: 'Тексты', tab: 'texts', render: (el: HTMLElement) => this.renderEmptyTab(el) },
         ] };
       }
-      const secs: Array<{ id: string; title: string; render(el: HTMLElement): void }> = [
-        { id: 'pos', title: 'Положение', render: (el: HTMLElement) => this.renderPos(el) },
+      // обычный объект — Свойства | Анимации | События | Тексты
+      const secs: Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> = [
+        { id: 'pos', title: 'Положение', tab: 'props', render: (el: HTMLElement) => this.renderPos(el) },
       ];
-      if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', render: (el: HTMLElement) => this.renderStyle(el) });
-      secs.push({ id: 'common', title: 'Общие', render: (el: HTMLElement) => this.renderGeneral(el) });
-      if (o.type === 'base:button' && (o.events?.click ?? []).length) secs.push({ id: 'ev', title: 'Событие: клик', render: (el: HTMLElement) => this.renderEvent(el) });
-      secs.push({ id: 'access', title: 'Доступ', render: (el: HTMLElement) => this.renderLevel(el) });
-      return { sections: secs };
+      if ((typeOf(o.type)?.props ?? []).length) secs.push({ id: 'look', title: 'Внешний вид', tab: 'props', render: (el: HTMLElement) => this.renderStyle(el) });
+      secs.push({ id: 'common', title: 'Общие', tab: 'props', render: (el: HTMLElement) => this.renderGeneral(el) });
+      secs.push({ id: 'access', title: 'Доступ', tab: 'props', render: (el: HTMLElement) => this.renderLevel(el) });
+      const hasClick = o.type === 'base:button' && (o.events?.click ?? []).length > 0;
+      secs.push({ id: 'ev', title: 'События', tab: 'events', render: (el: HTMLElement) => hasClick ? this.renderEvent(el) : this.renderEmptyTab(el) });
+      secs.push(empty('anim'), empty('texts'));
+      return { tabs: OBJ_TABS, sections: secs };
     }
-    return { sections: [
-      { id: 'size', title: 'Размер', render: (el: HTMLElement) => this.renderSize(el) },
-      { id: 'bg', title: 'Фон', render: (el: HTMLElement) => this.renderLook(el) },
+    return { tabs: OBJ_TABS, sections: [
+      { id: 'size', title: 'Размер', tab: 'props', render: (el: HTMLElement) => this.renderSize(el) },
+      { id: 'bg', title: 'Фон', tab: 'props', render: (el: HTMLElement) => this.renderLook(el) },
+      empty('anim'), empty('events'), empty('texts'),
     ] };
   }
   /** Панель «Слои» (правая панель): 30 слоёв деревом как в левом дереве; «Слой 0» — верхний. */

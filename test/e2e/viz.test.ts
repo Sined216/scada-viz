@@ -94,10 +94,17 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await page.waitForSelector('#props-body .viz-props input[type=number]', { timeout: 5000 });
     assert.ok(await page.locator('#props-body .viz-props input[type=number]').count() >= 2, 'размер окна (ширина/высота) в свойствах');
     assert.deepEqual(await page.locator('#props .pnav .pn').allInnerTexts(), ['Размер', 'Фон'], 'без выделения слева — разделы экрана: «Размер», «Фон»');
+    // подвкладки нижней панели как в TIA Portal: у экрана и обычного объекта — 4 без «Интерфейса»
+    assert.deepEqual(await page.locator('#props-tabs .st').allInnerTexts(), ['Свойства', 'Анимации', 'События', 'Тексты'], 'подвкладки экрана как в портале');
     // у выделенного объекта слева — его разделы («Положение», «Внешний вид»), как в TIA
     await page.click('#lib-panel-body .viz-tool:has-text("Прямоугольник")');
     await page.waitForSelector('#props .pnav .pn:has-text("Положение")', { timeout: 5000 });
     assert.ok(await page.locator('#props .pnav .pn:has-text("Внешний вид")').count(), 'у выделенного объекта слева — раздел «Внешний вид»');
+    assert.deepEqual(await page.locator('#props-tabs .st').allInnerTexts(), ['Свойства', 'Анимации', 'События', 'Тексты'], 'подвкладки объекта как в портале');
+    await page.click('#props-tabs [data-ptab=events]');
+    await page.waitForSelector('#props-body .viz-props.mute:has-text("Нет данных")', { timeout: 5000 });
+    await page.click('#props-tabs [data-ptab=props]');
+    await page.waitForSelector('#props .pnav .pn:has-text("Положение")', { timeout: 5000 });
     // выделение как в TIA: рамка + 8 маркеров-ручек (углы и середины сторон)
     assert.equal(await page.locator('.pane:not(.hidden) .viz-overlay rect[data-handle]').count(), 8, 'у выделенного объекта — 8 маркеров-ручек');
     const xInp = page.locator('#props-body .viz-props input[type=number]').first();
