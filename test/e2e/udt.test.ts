@@ -178,14 +178,21 @@ describe('viz: редактор типа faceplate — пример значен
       mkdirSync(join(workDir, 'modules/viz/faceplates'), { recursive: true });
       cpSync(join(demoViz, 'types/udtHMI_Drive_aV1.json'), join(workDir, 'types/udtHMI_Drive_aV1.json'));
       cpSync(join(demoViz, 'types/udtHMI_AnalogOutput_aV1.json'), join(workDir, 'types/udtHMI_AnalogOutput_aV1.json'));
+      cpSync(join(demoViz, 'modules/viz/faceplates/AnalogOutput.json'), join(workDir, 'modules/viz/faceplates/AnalogOutput.json'));
+      cpSync(join(demoViz, 'library/faceplate/AnalogOutput.json'), join(workDir, 'library/faceplate/AnalogOutput.json'));
       const typeDoc = {
         name: 'UdtEdit', formatVersion: 2, version: 1,
-        variables: [{ name: 'drv', dataType: 'udtHMI_Drive_aV1', default: 0 }],
+        variables: [{ name: 'drv', dataType: 'udtHMI_Drive_aV1', default: 0 }, { name: 'spdVal', dataType: 'Real', default: 0 }],
         windows: [{ id: 'icon', title: 'Значок', kind: 'icon', width: 260, height: 120, objects: [
           { name: 'spd', type: 'base:value', x: 10, y: 10, width: 200, height: 24,
             bindings: { 'props.source': 'drv.Speed.rValue' }, props: { format: '%.1f', size: 16 } },
           { name: 'cnt', type: 'base:value', x: 10, y: 40, width: 200, height: 24,
             props: { source: 'drv.aTemps[0]', format: '%.0f', size: 16 } },
+          // вложенный экземпляр: переменная rValue привязана к переменной внешнего типа
+          { name: 'nest', type: 'faceplate:AnalogOutput', x: 10, y: 70, bindings: { rValue: 'spdVal' } },
+          // привязка записана синонимом «source» вместо «props.source» — селект обязан её показать
+          { name: 'al', type: 'base:value', x: 10, y: 100, width: 200, height: 24,
+            bindings: { source: 'drv.Speed.rValue' }, props: { format: '%.1f', size: 16 } },
         ] }],
       };
       writeFileSync(join(workDir, 'library/faceplate/UdtEdit.json'), JSON.stringify({
@@ -233,6 +240,23 @@ describe('viz: редактор типа faceplate — пример значен
         return s && s.value !== '' ? s.value : null;
       }, undefined, { timeout: 5000 }).then((h) => h.jsonValue());
       assert.equal(shown, 'drv.Speed.rValue', 'селект props.source показывает заданную привязку');
+      // синоним «source» тоже виден в селекте «props.source»
+      const pick = async (obj: string): Promise<void> => {
+        if (!(await page.locator('#lib-panel-body .viz-lobj').count())) await page.click('#libstrip .lstab:has-text("Слои")');
+        await page.locator(`#lib-panel-body .viz-lobj:has-text("${obj}")`).first().click({ timeout: 8000 });
+        await page.click('#props-tabs [data-ptab=iface]');
+      };
+      const selectValue = (prefix: string): Promise<string | null> => page.waitForFunction((p: string) => {
+        const labels = [...document.querySelectorAll('#props-body label, #props label')];
+        const l = labels.find((x) => (x.textContent ?? '').trim().startsWith(p));
+        const s = l?.querySelector('select') as HTMLSelectElement | null;
+        return s ? s.value : null;
+      }, prefix, { timeout: 5000 }).then((h) => h.jsonValue());
+      await pick('al');
+      assert.equal(await selectValue('props.source'), 'drv.Speed.rValue', 'привязка, записанная ключом «source», видна в селекте');
+      // вложенный экземпляр: список привязок — переменные его типа, в селекте — привязанная переменная внешнего типа
+      await pick('nest');
+      assert.equal(await selectValue('rValue (Real)'), 'spdVal', 'селект переменной вложенного экземпляра показывает привязку к переменной внешнего типа');
     } finally { await ctx.close(); }
   });
 });

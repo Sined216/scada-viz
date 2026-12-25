@@ -1607,12 +1607,14 @@ class FaceplateEditor extends ScreenEditor {
     }
     this.commit(() => { this.typeDoc.variables.splice(index, 1); });
   }
-  private setTypeBinding(property: string, variable: string): void {
+  private setTypeBinding(property: string, variable: string, alias = ''): void {
     const o = this.doc.objects[this.primary];
     if (!o) return;
     this.commit(() => {
       if (variable) (o.bindings ??= {})[property] = variable;
       else if (o.bindings) delete o.bindings[property];
+      // ключ-синоним («source» вместо «props.source») убираем: привязка хранится в одном виде
+      if (alias && o.bindings && o.bindings[alias] !== undefined) delete o.bindings[alias];
     });
   }
   /** Варианты привязки: переменные и поля их UDT-типов (ao, ao.rValue, ao.Speed.iMode, ao.aTemps). */
@@ -1696,20 +1698,25 @@ class FaceplateEditor extends ScreenEditor {
         while (this.typeDoc.variables.some((v) => v.name === `var${n}`)) n++;
         this.typeDoc.variables.push({ name: `var${n}`, dataType: 'String', default: '' });
       })}>Добавить переменную</button>
-      ${o ? html`<div class="viz-tgroup-title">Привязки свойств</div>
+      ${o ? html`<div class="viz-tgroup-title">${o.type.startsWith('faceplate:') ? 'Привязки переменных' : 'Привязки свойств'}</div>
         ${(() => {
-          const keys = ['props.fill', 'props.source', 'props.text'];
-          // у кнопки — привязка тега действия к переменной типа (для событий, где действие уже задано)
-          for (const k of objectEvents(o.type)) if ((o.events?.[k.id] ?? []).length) keys.push(`events.${k.id}[0].tag`);
-          // у вложенного экземпляра — его события интерфейса: действие внешнего типа для события внутреннего
-          if (o.type.startsWith('faceplate:')) for (const ev of getFaceplate(o.type.slice('faceplate:'.length))?.events ?? []) keys.push(`events.${ev.name}[0].tag`);
-          return keys.map((prop) => {
-            const cur = String(o.bindings?.[prop] ?? '');
+          const nested = o.type.startsWith('faceplate:') ? getFaceplate(o.type.slice('faceplate:'.length)) : undefined;
+          // Вложенный экземпляр: его переменные привязываются к переменным внешнего типа, ключ привязки — имя переменной.
+          // Обычный объект: свойства, которые движок берёт из привязки (fill, source, text) — только те, что есть у типа объекта.
+          const rows: Array<{ key: string; alias: string; label: string }> = nested
+            ? (nested.variables ?? []).map((v) => ({ key: v.name, alias: '', label: `${v.name} (${v.dataType})` }))
+            : (typeOf(o.type)?.props ?? [])
+                .filter((d) => ['fill', 'source', 'text'].includes(d.key))
+                .map((d) => ({ key: `props.${d.key}`, alias: d.key, label: `props.${d.key}` }));
+          if (!rows.length) return html`<div class="viz-props mute">${nested ? 'У типа экземпляра нет переменных' : 'У объекта нет привязываемых свойств'}</div>`;
+          return rows.map(({ key, alias, label }) => {
+            // движок принимает и «props.source», и «source»: показываем заданное в любом виде
+            const cur = String(o.bindings?.[key] ?? (alias ? o.bindings?.[alias] : undefined) ?? '');
             const opts = this.varRefOptions();
             // значение привязки, которого нет среди полей (устаревшая ссылка), показываем отдельной опцией, чтобы не терялось
             if (cur && !opts.some((x) => x.value === cur)) opts.unshift({ value: cur, label: cur });
-            return html`<label>${prop}
-            <select @change=${(e: Event) => this.setTypeBinding(prop, (e.target as HTMLSelectElement).value)}>
+            return html`<label>${label}
+            <select @change=${(e: Event) => this.setTypeBinding(key, (e.target as HTMLSelectElement).value, alias)}>
               <option value="" ?selected=${cur === ''}>— нет —</option>
               ${opts.map((x) => html`<option value=${x.value} ?selected=${cur === x.value}>${x.label}</option>`)}</select></label>`;
           });
