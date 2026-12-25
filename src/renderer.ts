@@ -22,6 +22,8 @@ interface Ctx {
   qual(path: string): number;
   write(path: string, value: unknown): Promise<void>;
   onWriteError?: (tag: string, e: Error) => void;
+  /** Запись выполнена успешно: тот же тег, что в onWriteError. */
+  onWriteOk?: (tag: string) => void;
   /** Событие объекта внутри окна faceplate: (имя объекта, вид события) — сопоставляется с событиями интерфейса типа. */
   onObjectEvent?: (item: string, event: string) => void;
 }
@@ -34,7 +36,7 @@ function lookupVars(vars: Record<string, unknown> | undefined, ref: string): { f
   return { found: true, value: pathValue(vars[root], refRest(ref)) };
 }
 
-export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void, vars?: Record<string, unknown>, bindings?: InstanceBindings, level = 0, onNeedLevel?: (required: number, run: () => void) => void, onObjectEvent?: (item: string, event: string) => void): Ctx {
+export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void, vars?: Record<string, unknown>, bindings?: InstanceBindings, level = 0, onNeedLevel?: (required: number, run: () => void) => void, onObjectEvent?: (item: string, event: string) => void, onWriteOk?: (tag: string) => void): Ctx {
   return {
     base,
     tags,
@@ -59,6 +61,7 @@ export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: stri
       return Promise.resolve(p).then(() => undefined);
     },
     onWriteError,
+    onWriteOk,
   };
 }
 
@@ -225,7 +228,15 @@ def('base:value', (o, ctx) => {
   const q = ctx.qual(src);
   const fill = q === 0 ? String(prop(o, 'fill', ctx) ?? '#e6e6e6') : '#7a848e';
   const text = fmt(ctx.get(src), String(o.props?.format ?? '')) + String(o.props?.unit ?? '');
-  return svg`<text x="0" y="0" dominant-baseline="text-before-edge" fill=${fill} font-size=${num(prop(o, 'size', ctx), 16)} font-family="Consolas, monospace">${text}</text>`;
+  // Текст позиционируется внутри рамки объекта width × height; по умолчанию — левый верхний угол, как раньше.
+  const w = o.width ?? 0, h = o.height ?? 0;
+  const alignH = String(prop(o, 'alignH', ctx) ?? 'left');
+  const alignV = String(prop(o, 'alignV', ctx) ?? 'top');
+  const x = alignH === 'center' ? w / 2 : alignH === 'right' ? w : 0;
+  const anchor = alignH === 'center' ? 'middle' : alignH === 'right' ? 'end' : 'start';
+  const y = alignV === 'middle' ? h / 2 : alignV === 'bottom' ? h : 0;
+  const base = alignV === 'middle' ? 'central' : alignV === 'bottom' ? 'text-after-edge' : 'text-before-edge';
+  return svg`<text x=${x} y=${y} text-anchor=${anchor} dominant-baseline=${base} fill=${fill} font-size=${num(prop(o, 'size', ctx), 16)} font-family="Consolas, monospace">${text}</text>`;
 });
 
 def('base:bar', (o, ctx) => {
@@ -241,7 +252,9 @@ def('base:bar', (o, ctx) => {
 function runActions(list: Action[] | undefined, ctx: Ctx): void {
   for (const ev of list ?? []) {
     // действие без тега (только добавлено в редакторе) ничего не пишет
-    if (ev.action === 'setTag' && ev.tag) { void ctx.write(ev.tag, ev.value).catch((e) => { ctx.onWriteError?.(ev.tag, e); }); }
+    if (ev.action === 'setTag' && ev.tag) {
+      void ctx.write(ev.tag, ev.value).then(() => { ctx.onWriteOk?.(ev.tag); }, (e) => { ctx.onWriteError?.(ev.tag, e); });
+    }
   }
 }
 
@@ -308,7 +321,7 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
       };
       if (needLevel(o, ctx.level) && ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run);
       else run();
-    });
+    }, ctx.onWriteOk);
     // Экземпляр занимает ровно область содержимого окна: его верхний левый угол
     // ставится в (x, y), пустые поля окна, в котором редактировался тип, отбрасываются.
     const b = contentBounds(type.objects ?? []);
@@ -408,6 +421,7 @@ export class ScadaScreen extends LitElement {
   declare grid?: number;
   declare level?: number;
   declare onWriteError?: (tag: string, e: Error) => void;
+  declare onWriteOk?: (tag: string) => void;
   declare onNeedLevel?: (required: number, run: () => void) => void;
   declare tick: number;
   private unsub?: () => void;
@@ -442,7 +456,7 @@ export class ScadaScreen extends LitElement {
       preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
       ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style=${`fill:${m.gridColor ?? 'var(--mute,#A7B8C7)'};opacity:.5`}/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
-      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, this.vars, undefined, this.level ?? 0, this.onNeedLevel)))}
+      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, this.vars, undefined, this.level ?? 0, this.onNeedLevel, undefined, this.onWriteOk)))}
     </svg>`;
   }
 }
@@ -451,6 +465,8 @@ if (!customElements.get('scada-screen')) customElements.define('scada-screen', S
 
 export interface MountOptions {
   onWriteError?: (tag: string, e: Error) => void;
+  /** Запись выполнена успешно: тот же тег, что в onWriteError. */
+  onWriteOk?: (tag: string) => void;
   /** Текущий уровень доступа пользователя (0 — по умолчанию). */
   level?: number;
   /** Вызывается при клике по объекту с недостаточным уровнем; `run` выполняет действие. */
@@ -465,6 +481,7 @@ export function mountScreen(container: HTMLElement, model: ScreenModel, tags: Ta
   el.level = opts.level ?? 0;
   el.onNeedLevel = opts.onNeedLevel;
   el.onWriteError = opts.onWriteError;
+  el.onWriteOk = opts.onWriteOk;
   el.tags = tags;
   container.append(el);
   return { dispose: () => { el.remove(); }, setLevel: (level: number) => { el.level = level; } };

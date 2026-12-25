@@ -239,7 +239,25 @@ async function login(): Promise<void> {
   }
 }
 
+const WRITE_ERR_TTL_MS = 10000;
+/** Таймер автоснятия сообщения об ошибке записи. */
+let writeErrTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Показать ошибку записи тега; сообщение снимается следующей успешной записью или по таймауту. */
+function showWriteError(tag: string, e: unknown): void {
+  if (writeErrTimer) clearTimeout(writeErrTimer);
+  el('err').textContent = `Запись тега ${tag} не выполнена: ${(e as Error | undefined)?.message ?? e}`;
+  writeErrTimer = setTimeout(() => clearWriteError(), WRITE_ERR_TTL_MS);
+}
+
+/** Снять сообщение об ошибке записи. */
+function clearWriteError(): void {
+  if (writeErrTimer) { clearTimeout(writeErrTimer); writeErrTimer = undefined; }
+  if (el('err').textContent?.startsWith('Запись тега ')) el('err').textContent = '';
+}
+
 async function openScreen(name: string): Promise<void> {
+  clearWriteError();
   el('err').textContent = '';
   const section = await api('/api/sections/viz');
   setCatalogFromSection(section);
@@ -262,7 +280,8 @@ async function openScreen(name: string): Promise<void> {
   const paths = collectTagPaths(model);
   await wsHandle.subscribePaths(paths);
   current = mountScreen(el('canvas'), model, wsHandle.tags, {
-    onWriteError: (tag, e) => { el('err').textContent = `Запись тега ${tag} не выполнена: ${e?.message ?? e}`; },
+    onWriteError: (tag, e) => showWriteError(tag, e),
+    onWriteOk: () => clearWriteError(),
     level: userLevel,
     onNeedLevel: (required, run) => needLevel(required, run),
   });

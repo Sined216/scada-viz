@@ -43,6 +43,15 @@ function makeProject(): string {
           release: [{ action: 'setTag', tag: 'AccessTag', value: 12 }],
         } },
       { name: 'fp', type: 'faceplate:AnalogOutput', x: 300, y: 40, bindings: { rValue: 'AccessTag', iMode: 'AccessMode' } },
+      // запись тега, которого нет в проекте: ядро отвечает ошибкой
+      { name: 'btn_bad', type: 'base:button', x: 40, y: 220, width: 180, height: 40,
+        props: { text: 'Ошибка записи' },
+        events: { click: [{ action: 'setTag', tag: 'NoSuchTag', value: 1 }] } },
+      // base:value в рамке 120×40 с центрированием и без выравнивания (по умолчанию левый верхний угол)
+      { name: 'val_center', type: 'base:value', x: 400, y: 200, width: 120, height: 40,
+        props: { source: 'AccessTag', format: '%.0f', unit: '', size: 16, alignH: 'center', alignV: 'middle' } },
+      { name: 'val_plain', type: 'base:value', x: 400, y: 260, width: 120, height: 40,
+        props: { source: 'AccessTag', format: '%.0f', unit: '', size: 16 } },
     ],
   };
   writeFileSync(join(dir, 'modules/viz/screens/access.json'), JSON.stringify(screen, null, 2));
@@ -333,6 +342,56 @@ describe('окно оператора viz: требуемый уровень д�
       await waitTag(rt, 'NestVal', 55);
       await page.mouse.up();
       await waitTag(rt, 'NestVal', 99);
+    } finally { await ctx.close(); }
+  });
+
+  it('баннер ошибки записи снимается после следующей успешной записи', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await openAccessScreen(page);
+
+      // запись в несуществующий тег: ядро отвечает ошибкой, в шапке появляется сообщение
+      await screenButton(page, 'Ошибка записи').click();
+      await page.waitForFunction(() => /^Запись тега NoSuchTag не выполнена: /.test(document.querySelector('#err')?.textContent ?? ''), undefined, { timeout: 8000 });
+
+      // следующая запись проходит успешно — сообщение об ошибке снимается
+      await screenButton(page, 'Без уровня').click();
+      await waitTag(rt, 'AccessTag', 7);
+      await page.waitForFunction(() => (document.querySelector('#err')?.textContent ?? '') === '', undefined, { timeout: 8000 });
+      assert.equal((await page.locator('#err').textContent()) ?? '', '', 'сообщение об ошибке записи снято');
+    } finally { await ctx.close(); }
+  });
+
+  it('base:value позиционируется внутри рамки width × height по alignH/alignV; по умолчанию — левый верхний угол', async () => {
+    const ctx: BrowserContext = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await openAccessScreen(page);
+      await screenButton(page, 'Без уровня').click();
+      await waitTag(rt, 'AccessTag', 7);
+
+      const attrs = (): Promise<Array<{ x: string; y: string; anchor: string; base: string }>> => page.evaluate(() => {
+        const host = document.querySelector('#canvas scada-screen') as any;
+        return [...(host?.shadowRoot?.querySelectorAll('text') ?? [])]
+          .filter((t: Element) => (t.textContent ?? '').trim() === '7')
+          .map((t: Element) => ({
+            x: t.getAttribute('x') ?? '', y: t.getAttribute('y') ?? '',
+            anchor: t.getAttribute('text-anchor') ?? 'start', base: t.getAttribute('dominant-baseline') ?? '',
+          }));
+      });
+      await page.waitForFunction(() => {
+        const host = document.querySelector('#canvas scada-screen') as any;
+        return [...(host?.shadowRoot?.querySelectorAll('text') ?? [])].filter((t: Element) => (t.textContent ?? '').trim() === '7').length >= 2;
+      }, undefined, { timeout: 8000 });
+
+      const list = await attrs();
+      const center = list.find((a) => a.anchor === 'middle');
+      const plain = list.find((a) => a.anchor === 'start');
+      assert.deepEqual(center, { x: '60', y: '20', anchor: 'middle', base: 'central' }, 'центрирование в рамке 120×40: середина и по горизонтали, и по вертикали');
+      assert.deepEqual(plain, { x: '0', y: '0', anchor: 'start', base: 'text-before-edge' }, 'без alignH/alignV текст в левом верхнем углу, как раньше');
     } finally { await ctx.close(); }
   });
 });

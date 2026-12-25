@@ -754,16 +754,16 @@ describe('viz в Engineering', { concurrency: false }, () => {
     assert.equal('windows' in type, false, 'окон в типе нет');
     assert.deepEqual(type.objects.map((o: any) => [o.type, o.x, o.y]), [['base:rect', 0, 0], ['base:value', 160, 0]], 'объекты сдвинуты к габариту окна');
     assert.equal('source' in (type.objects[1].props ?? {}), false, 'ссылка на тег удалена из значения');
-    assert.deepEqual(type.objects[1].props, { format: '%.1f', unit: '', size: 18 }, 'остальные свойства значения на месте');
+    assert.deepEqual(type.objects[1].props, { format: '%.1f', unit: '', size: 18, alignH: 'left', alignV: 'top' }, 'остальные свойства значения на месте');
     assert.equal(type.height, 60, 'высота окна — по габариту содержимого');
-    const textW = objectSize({ name: 'v', type: 'base:value', x: 200, y: 40, props: { source: 'Tank.Level', format: '%.1f', unit: '', size: 18 } }).w;
-    assert.equal(type.width, Math.ceil(200 + textW - 40), 'ширина окна — по габариту выделения');
+    // значение теперь имеет рамку width 90: габарит выделения — от x=160 до 160+90
+    assert.equal(type.width, 250, 'ширина окна — по габариту выделения');
     // рамка выделения нового экземпляра — по содержимому окна-значка (без тега текст пуст, ширина оценки меньше)
     await page.waitForSelector('.pane:not(.hidden) .viz-overlay rect:not([data-handle])', { timeout: 5000 });
     const frame = await page.locator('.pane:not(.hidden) .viz-overlay rect:not([data-handle])').first().evaluate((r) => ({
       x: Number(r.getAttribute('x')), y: Number(r.getAttribute('y')), w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height')),
     }));
-    const innerW = objectSize({ name: 'v', type: 'base:value', x: 160, y: 0, props: { source: '', format: '%.1f', unit: '', size: 18 } }).w;
+    const innerW = objectSize({ ...type.objects[1], x: 160, y: 0 }).w;
     assert.deepEqual(frame, { x: 40, y: 40, w: 160 + innerW, h: 60 }, 'экземпляр занимает ровно габарит содержимого окна-значка');
     // «Сохранить» переносит тип и экран в рабочую папку проекта
     await page.keyboard.press('Control+s');
