@@ -1,5 +1,9 @@
 # scada-viz
 
+## 0.6.1
+
+- редактор faceplate: селекты «Привязки свойств» и dataType показывают заданное значение, а не «— нет —» (Lit: ?selected у option вместо .value у select)
+
 ## 0.6.0
 
 - faceplate: переменная-UDT целиком — поля переменной (ao.rValue, ao.Speed.iMode, ao.aTemps[0]) в окне, подписке, выражениях, записи и редакторе

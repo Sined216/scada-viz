@@ -1586,8 +1586,8 @@ class FaceplateEditor extends ScreenEditor {
       <div class="viz-tgroup-title">Переменные</div>
       ${this.typeDoc.variables.map((v, i) => html`<div class="viz-row">
         <input .value=${v.name} @change=${(e: Event) => this.renameVariable(v.name, (e.target as HTMLInputElement).value)}>
-        <select .value=${v.dataType} @change=${(e: Event) => this.commit(() => { v.dataType = (e.target as HTMLSelectElement).value; })}>
-          ${this.scadaTypes.filter((t) => t === v.dataType || !this.typeDoc.variables.some((x) => x.dataType === t)).map((t) => html`<option value=${t}>${t}</option>`)}
+        <select @change=${(e: Event) => this.commit(() => { v.dataType = (e.target as HTMLSelectElement).value; })}>
+          ${[...new Set([v.dataType, ...this.scadaTypes.filter((t) => t === v.dataType || !this.typeDoc.variables.some((x) => x.dataType === t))])].map((t) => html`<option value=${t} ?selected=${t === v.dataType}>${t}</option>`)}
         </select>
         <button @click=${() => this.removeVariable(i)}>×</button></div>`)}
       <button @click=${() => this.commit(() => {
@@ -1604,10 +1604,16 @@ class FaceplateEditor extends ScreenEditor {
         <label>Заголовок <input .value=${w.title} @change=${(e: Event) => this.commit(() => { w.title = (e.target as HTMLInputElement).value; })}></label>
         <label>Назначение <input .value=${w.kind ?? ''} @change=${(e: Event) => this.commit(() => { w.kind = (e.target as HTMLInputElement).value; })}></label>
         ${o ? html`<div class="viz-tgroup-title">Привязки свойств</div>
-          ${['props.fill', 'props.source', 'props.text', 'events.click[0].tag'].map((prop) => html`<label>${prop}
-            <select .value=${String(o.bindings?.[prop] ?? '')} @change=${(e: Event) => this.setTypeBinding(prop, (e.target as HTMLSelectElement).value)}>
-              <option value="">— нет —</option>
-              ${this.varRefOptions().map((x) => html`<option value=${x.value}>${x.label}</option>`)}</select></label>`)}` : nothing}
+          ${['props.fill', 'props.source', 'props.text', 'events.click[0].tag'].map((prop) => {
+            const cur = String(o.bindings?.[prop] ?? '');
+            const opts = this.varRefOptions();
+            // значение привязки, которого нет среди полей (устаревшая ссылка), показываем отдельной опцией, чтобы не терялось
+            if (cur && !opts.some((x) => x.value === cur)) opts.unshift({ value: cur, label: cur });
+            return html`<label>${prop}
+            <select @change=${(e: Event) => this.setTypeBinding(prop, (e.target as HTMLSelectElement).value)}>
+              <option value="" ?selected=${cur === ''}>— нет —</option>
+              ${opts.map((x) => html`<option value=${x.value} ?selected=${cur === x.value}>${x.label}</option>`)}</select></label>`;
+          })}` : nothing}
       ` : nothing}
     </div>`;
   }

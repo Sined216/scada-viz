@@ -101,8 +101,10 @@ describe('viz: переменная-UDT целиком в faceplate', () => {
     try {
       const page = await ctx.newPage();
       await page.goto(`${rt.api.url}/operator`);
-      await page.waitForSelector('#login:not([hidden])', { timeout: 10000 });
-      await login(page, 'oper');
+      // операторская без входа открывается сразу гостем (guest-сессия ядра), с входом — форма #login
+      await page.waitForFunction(() => !document.querySelector('#login')?.hasAttribute('hidden')
+        || !document.querySelector('#app')?.hasAttribute('hidden'), undefined, { timeout: 10000 });
+      if (await page.locator('#login:not([hidden])').count()) await login(page, 'oper');
       await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
       await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'udt'), undefined, { timeout: 10000 });
       await page.selectOption('#screenList', 'udt');
@@ -217,6 +219,19 @@ describe('viz: редактор типа faceplate — пример значен
       assert.ok(texts.includes('0.0'), `drv.Speed.rValue примером 0.0, показано ${JSON.stringify(texts)}`);
       assert.ok(texts.includes('0'), `drv.aTemps[0] примером 0, показано ${JSON.stringify(texts)}`);
       assert.ok(!texts.includes('—'), 'нет прочерка вместо значения');
+      // issue #2: селект «Привязки свойств» показывает заданную привязку, а не «— нет —»
+      const layers = page.locator('#lib-panel-body .viz-lobj:has-text("spd")');
+      if (!(await layers.count())) {
+        await page.click('#libstrip .lstab:has-text("Слои")');
+      }
+      await page.locator('#lib-panel-body .viz-lobj:has-text("spd")').first().click({ timeout: 8000 });
+      const shown = await page.waitForFunction(() => {
+        const labels = [...document.querySelectorAll('#props-body label, #props label')];
+        const l = labels.find((x) => (x.textContent ?? '').trim().startsWith('props.source'));
+        const s = l?.querySelector('select') as HTMLSelectElement | null;
+        return s && s.value !== '' ? s.value : null;
+      }, undefined, { timeout: 5000 }).then((h) => h.jsonValue());
+      assert.equal(shown, 'drv.Speed.rValue', 'селект props.source показывает заданную привязку');
     } finally { await ctx.close(); }
   });
 });
