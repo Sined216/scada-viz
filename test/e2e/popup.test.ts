@@ -127,6 +127,48 @@ describe('viz: всплывающие окна в редакторе', { concurr
     for (let i = 0; i < 80 && existsSync(workPath); i++) await sleep(100);
     assert.equal(existsSync(workPath), false, 'после «Сохранить» файл окна удалён из рабочей папки');
   });
+
+  it('событие интерфейса типа через невидимую кнопку: источник в списке, включение в интерфейс', async () => {
+    const page = await openVizProject(browser, st, 'Виз-Соб8');
+    if (!(await page.locator('#lib-tree').count())) await page.click('#libstrip .lstab:last-child');
+    await page.waitForSelector('#libpnl [data-act="create-faceplate"]', { timeout: 8000 });
+    await page.click('#libpnl [data-act="create-faceplate"]');
+    await page.waitForSelector('#dialog [data-field=name]', { timeout: 5000 });
+    await page.fill('#dialog [data-field=name]', 'HotFP');
+    await page.click('#dialog [data-btn=ok]');
+    await page.waitForSelector('.tab[data-tab="viz:faceplate:HotFP"]', { timeout: 8000 });
+    // невидимая кнопка внутри типа: её события — как у кнопки
+    await page.click('#lib-panel-body .viz-tool:has-text("Невидимая кнопка")');
+    await page.waitForSelector('#props-tabs [data-ptab=events]', { timeout: 5000 });
+    await page.click('#props-tabs [data-ptab=events]');
+    await page.waitForSelector('#props .pnav .pn:has-text("Клик")', { timeout: 5000 });
+    assert.deepEqual(await page.locator('#props .pnav .pn').allInnerTexts(), ['Клик', 'Нажатие', 'Отпускание'], 'слева события невидимой кнопки внутри типа');
+    await page.click('#props .pnav .pn:has-text("Клик")');
+    await page.waitForSelector('#props-body .viz-expose', { timeout: 5000 });
+    await page.click('#props-body .viz-expose');
+    const nameIn = '#props-body .viz-row input[title="Имя события в интерфейсе типа"]';
+    await page.waitForSelector(nameIn, { timeout: 5000 });
+    await page.fill(nameIn, 'open');
+    await page.press(nameIn, 'Tab');
+    let typeDoc: { objects?: Array<{ name: string; type: string }>; events?: Array<Record<string, string>> } | null = null;
+    for (let i = 0; i < 60 && !(typeDoc?.events ?? []).length; i++) {
+      typeDoc = JSON.parse(st.draft('Виз-Соб8', 'library/faceplate/HotFP.json') ?? '{}')?.payload ?? null;
+      if (!(typeDoc?.events ?? []).length) await sleep(50);
+    }
+    const hotName = (typeDoc?.objects ?? []).find((o) => o.type === 'base:hotspot')?.name;
+    assert.ok(hotName, 'невидимая кнопка в документе типа');
+    assert.deepEqual(typeDoc?.events, [{ name: 'open', item: hotName, event: 'click' }], 'событие интерфейса типа объявлено от невидимой кнопки');
+    // без выделения: вкладка «События» типа предлагает невидимую кнопку источником
+    const ov = page.locator('.pane:not(.hidden) .viz-overlay').first();
+    const ovBox = await ov.boundingBox();
+    assert.ok(ovBox, 'оверлей холста типа на месте');
+    await page.mouse.click(ovBox.x + ovBox.width - 6, ovBox.y + 6);
+    await page.waitForSelector('#props-tabs [data-ptab=events]', { timeout: 5000 });
+    await page.click('#props-tabs [data-ptab=events]');
+    await page.waitForSelector('#props-body .viz-tgroup-title:has-text("События")', { timeout: 5000 });
+    const itemOpts = await page.locator('#props-body .viz-row select').first().locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    assert.ok(itemOpts.includes(hotName!), 'невидимая кнопка — в списке источников события интерфейса');
+  });
 });
 
 describe('viz: всплывающее окно в окне оператора', () => {
@@ -152,6 +194,24 @@ describe('viz: всплывающее окно в окне оператора', 
         { name: 'hs_open', type: 'base:hotspot', x: 20, y: 20, width: 120, height: 60, events: { click: [{ action: 'openPopup', popup: 'popup1' }] } },
         { name: 'hs_open2', type: 'base:hotspot', x: 160, y: 20, width: 120, height: 60, events: { click: [{ action: 'openPopup', popup: 'popup2' }] } },
         { name: 'btn_scr', type: 'base:button', x: 20, y: 100, width: 180, height: 30, props: { text: 'Открыть второй экран' }, events: { click: [{ action: 'openScreen', screen: 'second' }] } },
+      ],
+    }, null, 2));
+    const hotFp = {
+      name: 'HotFp', formatVersion: 3, version: 1,
+      variables: [{ name: 'v', dataType: 'Real', default: 0 }],
+      width: 60, height: 60, objects: [
+        { name: 'box', type: 'base:rect', x: 0, y: 0, width: 60, height: 60, props: { fill: '#223344', stroke: 'none' } },
+        { name: 'hot_open', type: 'base:hotspot', x: 0, y: 0, width: 60, height: 60 },
+      ],
+      events: [{ name: 'open', item: 'hot_open', event: 'click' }],
+    };
+    writeFileSync(join(dir, 'faceplates/HotFp.json'), JSON.stringify(hotFp, null, 2));
+    writeFileSync(join(proj, 'library/faceplate/HotFp.json'), JSON.stringify({
+      kind: 'faceplate', name: 'HotFp', version: 1, comment: 'Faceplate HotFp', payload: hotFp, requires: [],
+    }, null, 2));
+    writeFileSync(join(dir, 'screens/hotfp.json'), JSON.stringify({
+      name: 'Зона', width: 640, height: 360, objects: [
+        { name: 'fp_hot', type: 'faceplate:HotFp', x: 20, y: 20, bindings: { v: 'Tank_Level' }, events: { open: [{ action: 'openPopup', popup: 'popup1' }] } },
       ],
     }, null, 2));
     writeFileSync(join(dir, 'screens/second.json'), JSON.stringify({
@@ -234,6 +294,26 @@ describe('viz: всплывающее окно в окне оператора', 
       await page.waitForSelector('#popups .viz-popup[data-popup="popup2"]', { timeout: 5000 });
       assert.equal(await page.locator('#popups .viz-popup[data-popup="popup2"] .viz-popup-bar').count(), 0, 'верхняя панель отключена в атрибутах окна');
       await page.locator('#popups').getByText('Закрыть без панели', { exact: true }).click();
+      await page.waitForFunction(() => !document.querySelector('#popups .viz-popup'), null, { timeout: 5000 });
+    } finally { await ctx.close(); }
+  });
+
+  it('невидимая кнопка внутри типа faceplate: событие интерфейса открывает всплывающее окно', async () => {
+    const ctx = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
+      await page.waitForFunction(() => [...document.querySelectorAll('#screenList option')].some((o) => (o as HTMLOptionElement).value === 'hotfp'), undefined, { timeout: 10000 });
+      await page.selectOption('#screenList', 'hotfp');
+      await page.click('#openBtn');
+      await page.waitForSelector('#canvas scada-screen');
+      await sleep(200);
+      // экземпляр HotFp стоит в (20, 20) размером 60×60: клик по невидимой кнопке внутри типа
+      const p1 = await screenPoint(page, 50, 50);
+      await page.mouse.click(p1.x, p1.y);
+      await page.waitForSelector('#popups .viz-popup[data-popup="popup1"]', { timeout: 5000 });
+      await page.locator('#popups').getByText('Закрыть окно', { exact: true }).click();
       await page.waitForFunction(() => !document.querySelector('#popups .viz-popup'), null, { timeout: 5000 });
     } finally { await ctx.close(); }
   });

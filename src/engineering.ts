@@ -1712,11 +1712,12 @@ class FaceplateEditor extends ScreenEditor {
     }
     return out;
   }
-  /** Объекты окна, которые могут выбрасывать событие: кнопка (click, press, release) и экземпляр faceplate с объявленными событиями. */
+  /** Объекты окна, которые могут выбрасывать событие: объект с событиями модели (кнопка, невидимая кнопка) и экземпляр faceplate с объявленными событиями. */
   private eventSources(): Array<{ name: string; kinds: string[] }> {
     const out: Array<{ name: string; kinds: string[] }> = [];
     for (const o of this.typeDoc.objects ?? []) {
-      if (o.type === 'base:button') out.push({ name: o.name, kinds: objectEvents('base:button').map((k) => k.id) });
+      const own = objectEvents(o.type).map((k) => k.id);
+      if (own.length) out.push({ name: o.name, kinds: own });
       else if (o.type.startsWith('faceplate:')) {
         const nested = getFaceplate(o.type.slice('faceplate:'.length));
         const kinds = (nested?.events ?? []).map((e) => e.name).filter(Boolean);
@@ -1870,8 +1871,9 @@ class FaceplateEditor extends ScreenEditor {
   private typeEventSections(): Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> {
     const o = this.doc.objects[this.primary];
     if (!o) return [{ id: 'fpev', title: 'События', tab: 'events', render: (el: HTMLElement) => this.renderTypeEvents(el) }];
-    const kinds = o.type === 'base:button'
-      ? objectEvents('base:button').map((k) => ({ id: k.id, title: k.title }))
+    const own = objectEvents(o.type).map((k) => ({ id: k.id, title: k.title }));
+    const kinds = own.length
+      ? own
       : o.type.startsWith('faceplate:')
         ? (getFaceplate(o.type.slice('faceplate:'.length))?.events ?? []).map((ev) => ({ id: ev.name, title: ev.name }))
         : [];

@@ -276,6 +276,26 @@ test('события интерфейса: объявление проверяе
   assert.ok(keyIssues.some((i) => /объект «box»: у типа base:rect нет события «click»/.test(i.message)), 'у прямоугольника событий нет');
 });
 
+test('события интерфейса: невидимая кнопка — источник события наравне с кнопкой', () => {
+  const withHot = (): FaceplateType => ({
+    ...doc(),
+    objects: [...doc().objects,
+      { name: 'hot', type: 'base:hotspot', x: 0, y: 30, width: 40, height: 40, events: { click: [{ action: 'openPopup', popup: 'popup1' }] } }],
+    events: [{ name: 'open', item: 'hot', event: 'click' }],
+  });
+  assert.deepEqual(validateFaceplate(withHot(), 'faceplates/AnalogOutput.json'), [], 'событие click невидимой кнопки допустимо');
+  for (const kind of ['press', 'release']) {
+    const ok = withHot();
+    ok.events = [{ name: 'open', item: 'hot', event: kind }];
+    assert.deepEqual(validateFaceplate(ok, 'faceplates/AnalogOutput.json'), [], `событие ${kind} невидимой кнопки допустимо`);
+  }
+  const wrong = withHot();
+  wrong.events = [{ name: 'open', item: 'hot', event: 'hover' }];
+  const issues = validateFaceplate(wrong, 'faceplates/AnalogOutput.json');
+  assert.ok(issues.some((i) => /у объекта «hot» есть только события click, press, release/.test(i.message)), 'чужой вид события у невидимой кнопки отклоняется');
+  assert.ok(!issues.some((i) => /нет событий/.test(i.message)), 'невидимая кнопка — не «объект без событий»');
+});
+
 test('события экземпляра: действие на объявленное событие допустимо, на чужое — ошибка', () => {
   const type: FaceplateType = {
     ...doc(),

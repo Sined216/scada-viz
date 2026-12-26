@@ -105,9 +105,10 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
       issues.push({ path, message: `событие «${ev.name}»: объект «${ev.item}» не найден в окне`, level: 'error' });
       continue;
     }
-    if (item.type === 'base:button') {
-      const kinds = objectEvents('base:button').map((k) => k.id);
-      if (!kinds.includes(ev.event)) issues.push({ path, message: `событие «${ev.name}»: у кнопки «${ev.item}» есть только события ${kinds.join(', ')}`, level: 'error' });
+    // события даёт модель типа (кнопка, невидимая кнопка), а не имя типа
+    const kinds = objectEvents(item.type).map((k) => k.id);
+    if (kinds.length) {
+      if (!kinds.includes(ev.event)) issues.push({ path, message: `событие «${ev.name}»: у объекта «${ev.item}» есть только события ${kinds.join(', ')}`, level: 'error' });
     } else if (!item.type.startsWith('faceplate:') || !ev.event) {
       issues.push({ path, message: `событие «${ev.name}»: у объекта «${ev.item}» типа ${item.type} нет событий`, level: 'error' });
     }
