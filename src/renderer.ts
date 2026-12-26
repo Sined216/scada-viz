@@ -1,7 +1,7 @@
 // Рендерер экрана: JSON (формат v1) → один общий SVG.
 // Графические объекты — SVG в light DOM общего <svg>; shadow DOM — только на уровне <scada-screen>.
 // Источник тегов — общий интерфейс TagSource: в runtime это WebSocket ядра, в редакторе — имитация.
-import { LitElement, svg, type TemplateResult } from 'lit';
+import { LitElement, css, svg, type TemplateResult } from 'lit';
 import { evalBindingExpression } from './expr.js';
 import { getFaceplate } from './faceplates.js';
 import { contentBounds, textBox } from './bounds.js';
@@ -88,19 +88,49 @@ export function fmt(v: unknown, format?: string): string {
   return String(v);
 }
 
-// Свойство объекта с динамикой: tag | ranges | expression (scada-decisions.md §6.1).
+// Свойство объекта с анимацией: animation (один тег, диапазоны, несколько свойств) и dynamics (видимость,
+// старые экраны). Диапазон — интервал from…to по числу или равенство value (scada-decisions.md §6.1).
+function rangeHit(v: unknown, r: { value?: unknown; from?: number; to?: number }): boolean {
+  if (r.from !== undefined || r.to !== undefined) {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= (r.from ?? -Infinity) && n <= (r.to ?? Infinity);
+  }
+  return v === r.value;
+}
+
 function prop(o: ScreenObject, name: string, ctx: Ctx): unknown {
-  const d: Dynamics | undefined = o.dynamics?.[name];
-  const raw = !d ? o.props?.[name]
-    : d.kind === 'tag' ? ctx.get(d.source)
-    : d.kind === 'expression' ? evalBindingExpression(d.source, (p) => ctx.get(p))
-    : (() => { const v = ctx.get(d.source); for (const r of d.ranges ?? []) if (v === r.value) return r.set; return d.default ?? o.props?.[name]; })();
+  let raw: unknown;
+  const a = o.animation;
+  if (a?.kind === 'tag') {
+    if (a.target === name) raw = ctx.get(a.source);
+  } else if (a?.kind === 'ranges') {
+    const row = (a.rows ?? []).find((r) => rangeHit(ctx.get(a.source), r));
+    raw = row ? row.set?.[name] : a.otherwise?.set?.[name];
+  } else if (a?.kind === 'expression') {
+    const e = (a.expressions ?? []).find((x) => x.prop === name);
+    if (e) raw = evalBindingExpression(e.source, (p) => ctx.get(p));
+  }
+  if (raw === undefined) {
+    const d: Dynamics | undefined = o.dynamics?.[name];
+    raw = !d ? o.props?.[name]
+      : d.kind === 'tag' ? ctx.get(d.source)
+      : d.kind === 'expression' ? evalBindingExpression(d.source, (p) => ctx.get(p))
+      : (() => { const v = ctx.get(d.source); for (const r of d.ranges ?? []) if (rangeHit(v, r) && r.set !== undefined) return r.set; return d.default ?? o.props?.[name]; })();
+  }
   const bound = o.bindings?.[name] ?? o.bindings?.[`props.${name}`] ?? o.bindings?.[`dynamics.${name}.source`];
   if (bound) {
     const hit = lookupVars(ctx.vars, bound);
     if (hit.found) return hit.value;
   }
   return raw;
+}
+
+/** Мерцание объекта в окне оператора: строка диапазона анимации с признаком flash. */
+function flashOn(o: ScreenObject, ctx: Ctx): boolean {
+  const a = o.animation;
+  if (a?.kind !== 'ranges') return false;
+  const row = (a.rows ?? []).find((r) => rangeHit(ctx.get(a.source), r));
+  return row ? row.flash === true : a.otherwise?.flash === true;
 }
 
 /** Ссылка-источник значения: привязка props.source (переменная окна) или свойство props.source. */
@@ -342,6 +372,12 @@ function faceplateDiagnostic(text: string, o: ScreenObject): TemplateResult {
 
 function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
   if (prop(o, 'visible', ctx) === false) return svg``;
+  const body = renderObjectBody(o, ctx);
+  // мерцание (Flashing в TIA Portal): в окне оператора объект пульсирует прозрачностью, в редакторе — статично
+  return !ctx.edit && flashOn(o, ctx) ? svg`<g class="viz-flash">${body}</g>` : body;
+}
+
+function renderObjectBody(o: ScreenObject, ctx: Ctx): TemplateResult {
   if (o.type.startsWith('faceplate:')) {
     const name = o.type.slice('faceplate:'.length);
     const type = getFaceplate(name);
@@ -387,8 +423,18 @@ function addTagPath(out: Set<string>, path: string, base: string): void {
   const abs = (path.startsWith('.') ? base + path : path).replace(/\[\d+\]/g, '');
   if (abs && abs !== '.' && !abs.endsWith('.')) out.add(abs);
 }
-/** Ссылки на теги в объекте: динамика (у выражения — каждая ссылка «{…}»), источник значения, событие клика. */
+/** Ссылки на теги в объекте: анимация, динамика (у выражения — каждая ссылка «{…}»), источник значения, событие клика. */
 function objectRefs(o: ScreenObject, base: string, out: Set<string>): void {
+  const a = o.animation;
+  if (a?.kind === 'expression') {
+    for (const e of a.expressions ?? []) {
+      const refs = expressionRefs(e.source);
+      if (refs.length) for (const r of refs) addTagPath(out, r, base);
+      else addTagPath(out, e.source, base);
+    }
+  } else if (a) {
+    addTagPath(out, a.source, base);
+  }
   for (const d of Object.values(o.dynamics ?? {})) {
     const refs = d.kind === 'expression' ? expressionRefs(d.source) : [];
     if (refs.length) for (const r of refs) addTagPath(out, r, base);
@@ -457,6 +503,11 @@ export function collectTagPaths(model: ScreenModel): string[] {
 }
 
 export class ScadaScreen extends LitElement {
+  // мерцание (Flashing): объект гаснет и появляется, частота 1 Гц, как в WinCC
+  static override styles = css`
+    @keyframes viz-flash { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: .3; } }
+    .viz-flash { animation: viz-flash 1s steps(1, end) infinite; }
+  `;
   static override properties = { model: { type: Object }, tags: { type: Object }, vars: { attribute: false }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, level: { type: Number }, edit: { type: Boolean }, onNeedLevel: { attribute: false }, onOpenScreen: { attribute: false }, onOpenPopup: { attribute: false }, onClosePopup: { attribute: false } };
   declare model?: ScreenModel;
   declare tags?: TagSource;

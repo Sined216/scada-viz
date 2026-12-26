@@ -97,6 +97,9 @@
           "dynamics": {
             "type": "object"
           },
+          "animation": {
+            "type": "object"
+          },
           "events": {
             "type": "object",
             "description": "У обычного объекта ('click', 'press', 'release' у кнопки) — действия записи тегов; у экземпляра faceplate — имена событий интерфейса типа."

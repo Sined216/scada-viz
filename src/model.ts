@@ -32,8 +32,40 @@ export function objectEvents(type: string): ReadonlyArray<{ id: string; title: s
 export interface Dynamics {
   kind: 'tag' | 'ranges' | 'expression';
   source: string;
-  ranges?: Array<{ value: unknown; set: unknown }>;
+  /** Строки диапазонов: тег равен value или попадает в from…to; set — значение свойства. */
+  ranges?: Array<{ value?: unknown; from?: number; to?: number; set: unknown }>;
   default?: unknown;
+}
+/** Строка диапазона анимации внешнего вида: границы значения тега → значения свойств и мерцание. */
+export interface AnimationRow {
+  /** Тег равен value (когда границы from/to не заданы). */
+  value?: unknown;
+  /** Нижняя граница диапазона (включительно). */
+  from?: number;
+  /** Верхняя граница диапазона (включительно). */
+  to?: number;
+  /** Значения свойств объекта в этом диапазоне; отсутствующее свойство не меняется. */
+  set?: Record<string, unknown>;
+  /** Мерцание объекта в этом диапазоне (как Flashing в TIA Portal). */
+  flash?: boolean;
+}
+/**
+ * Анимация внешнего вида: один тег и одна таблица, где строка — диапазон значения тега,
+ * а в строке задаются сразу несколько свойств и мерцание (как «Анимация» в TIA Portal).
+ * Видимость задаётся отдельно — в dynamics.visible.
+ */
+export interface Animation {
+  kind: 'tag' | 'ranges' | 'expression';
+  /** Тег (или внутренняя переменная faceplate) — источник значения. */
+  source: string;
+  /** Свойство, получающее значение тега (для kind === 'tag'). */
+  target?: string;
+  /** Диапазоны значений тега (для kind === 'ranges'). */
+  rows?: AnimationRow[];
+  /** Значения свойств и мерцание, если ни один диапазон не совпал. */
+  otherwise?: { set?: Record<string, unknown>; flash?: boolean };
+  /** Выражения по свойствам (для kind === 'expression'). */
+  expressions?: Array<{ prop: string; source: string }>;
 }
 export interface ScreenObject {
   name: string;
@@ -46,6 +78,8 @@ export interface ScreenObject {
   layer?: number;
   props?: Record<string, unknown>;
   dynamics?: Record<string, Dynamics>;
+  /** Анимация внешнего вида: один тег, диапазоны значений и несколько свойств в строке. */
+  animation?: Animation;
   /**
    * События объекта: ключ — имя события, значение — действия.
    * У обычных объектов событие 'click' (клик по объекту); у экземпляра faceplate — имена событий
@@ -297,6 +331,56 @@ export function migrateHotspots(objects: ScreenObject[] | undefined): boolean {
     if (o.type !== 'base:hotspot') continue;
     o.type = 'base:button';
     o.props = { ...(o.props ?? {}), invisible: true };
+    changed = true;
+  }
+  return changed;
+}
+/**
+ * Анимация внешнего вида до появления animation хранилась отдельно на каждое свойство (dynamics).
+ * Если все такие записи объекта совместимы (один вид, один тег, одинаковые диапазоны), они
+ * переносятся в animation. Видимость (dynamics.visible) остаётся отдельно.
+ */
+export function migrateAnimations(objects: ScreenObject[] | undefined): boolean {
+  let changed = false;
+  for (const o of objects ?? []) {
+    const dyn = o.dynamics;
+    if (!dyn || o.animation) continue;
+    const entries = Object.entries(dyn).filter(([k]) => k !== 'visible');
+    if (!entries.length) continue;
+    const kind = entries[0][1].kind;
+    // у выражения источник — само выражение, у него общим является только вид анимации
+    if (!entries.every(([, d]) => d.kind === kind)) continue;
+    if (kind !== 'expression' && !entries.every(([, d]) => d.source === entries[0][1].source)) continue;
+    let anim: Animation;
+    if (kind === 'tag') {
+      if (entries.length !== 1) continue;
+      anim = { kind: 'tag', source: entries[0][1].source, target: entries[0][0] };
+    } else if (kind === 'expression') {
+      anim = { kind: 'expression', source: '', expressions: entries.map(([k, d]) => ({ prop: k, source: d.source })) };
+    } else {
+      const first = entries[0][1].ranges ?? [];
+      const same = entries.every(([, d]) => {
+        const r = d.ranges ?? [];
+        return r.length === first.length && r.every((x, i) => x.value === first[i].value && x.from === first[i].from && x.to === first[i].to);
+      });
+      if (!same) continue;
+      const rows: AnimationRow[] = first.map((r, i) => {
+        const row: AnimationRow = {};
+        if (r.from !== undefined) row.from = r.from;
+        if (r.to !== undefined) row.to = r.to;
+        if (row.from === undefined && row.to === undefined) row.value = r.value;
+        const set: Record<string, unknown> = {};
+        for (const [k, d] of entries) { const v = d.ranges?.[i]?.set; if (v !== undefined) set[k] = v; }
+        if (Object.keys(set).length) row.set = set;
+        return row;
+      });
+      const set: Record<string, unknown> = {};
+      for (const [k, d] of entries) if (d.default !== undefined) set[k] = d.default;
+      anim = { kind: 'ranges', source: entries[0][1].source, rows, ...(Object.keys(set).length ? { otherwise: { set } } : {}) };
+    }
+    o.animation = anim;
+    for (const [k] of entries) delete dyn[k];
+    if (!Object.keys(dyn).length) delete o.dynamics;
     changed = true;
   }
   return changed;

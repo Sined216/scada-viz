@@ -1,4 +1,5 @@
-// Подвкладка «Анимации» редактора: свойства объекта с динамикой (dynamics) — вид, тег, диапазоны значений, выражение.
+// Вкладка «Анимации» редактора: две подвкладки по одному экземпляру — «Видимость» (dynamics.visible)
+// и «Анимация» внешнего вида (animation): один тег, диапазоны «от–до» с несколькими свойствами и мерцанием.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ describe('анимации объекта в редакторе', { concurrency:
   before(async () => { st = await startStation(undefined, { modules: { devModules: [notesModule, simModule, vizModule], heartbeatMs: 200 } }); browser = await launch(); });
   after(async () => { await browser?.close(); await st.stop(); });
 
-  it('«Анимации»: выражение для фона, диапазоны значений для видимости, снятие анимации', async () => {
+  it('«Видимость» и «Анимация» отдельно: диапазоны видимости, диапазоны внешнего вида с цветом и мерцанием', async () => {
     await st.eng.closeProject();
     const { page, ctx } = await openPage(browser, st);
     await createProject(page, P);
@@ -38,59 +39,116 @@ describe('анимации объекта в редакторе', { concurrency:
     const draft = (): any => {
       try { return (JSON.parse(st.draft(P, 'modules/viz/screens/main.json') ?? '{}') as any).objects?.[0] ?? {}; } catch { return {}; }
     };
-    const anim = (): any => draft().dynamics ?? {};
+    const animation = (): any => draft().animation;
+    const visible = (): any => draft().dynamics?.visible;
     const until = async (what: string, ok: () => boolean, ms = 5000): Promise<void> => {
       const t0 = Date.now();
       while (Date.now() - t0 < ms) { if (ok()) return; await page.waitForTimeout(100); }
-      assert.fail(`не дождались: ${what} (dynamics: ${JSON.stringify(anim())})`);
+      assert.fail(`не дождались: ${what} (animation: ${JSON.stringify(animation())}, dynamics: ${JSON.stringify(draft().dynamics)})`);
     };
     const section = (title: string) => page.locator(`#props .pnav .pn:text-is("${title}")`);
-    const field = (title: string) => page.locator(`#props-body label.viz-row:has(> span:text-is("${title}")) input`);
-    const kind = () => page.locator('#props-body label.viz-row:has(> span:text-is("Анимация")) select');
+    const row = (title: string) => page.locator(`#props-body label.viz-row:has(> span:text-is("${title}"))`);
+    const field = (title: string) => row(title).locator('input');
+    const kind = (title: string) => row(title).locator('select');
+    const setBound = async (title: string, value: string): Promise<void> => {
+      await field(title).fill(value);
+      await field(title).blur();
+    };
 
-    // слева — анимируемые свойства объекта: «Видимость» и свойства типа («Фон», «Цвет», …)
+    // слева ровно две подвкладки: «Видимость» и «Анимация», по одному экземпляру
     await page.click('#props-tabs [data-ptab=anim]');
     await page.waitForSelector('#props .pnav .pn:text-is("Видимость")', { timeout: 5000 });
     const nav = await page.locator('#props .pnav .pn').allInnerTexts();
-    assert.ok(nav.includes('Видимость') && nav.includes('Фон'), `разделы «Анимации»: ${nav.join(', ')}`);
+    assert.deepEqual(nav.map((t) => t.trim()), ['Видимость', 'Анимация'], 'подвкладки «Анимации»');
 
-    // фон по выражению
-    await section('Фон').click();
-    await page.waitForSelector('#props-body label.viz-row:has(> span:text-is("Анимация")) select', { timeout: 5000 });
-    await kind().selectOption('expression');
-    await page.waitForSelector('#props-body label.viz-row:has(> span:text-is("Выражение")) input', { timeout: 5000 });
-    await field('Выражение').fill('{LevelHigh} ? "#e74c3c" : "#2ecc71"');
-    await until('выражение в dynamics.fill', () => anim().fill?.source === '{LevelHigh} ? "#e74c3c" : "#2ecc71"');
-    assert.deepEqual(anim().fill, { kind: 'expression', source: '{LevelHigh} ? "#e74c3c" : "#2ecc71"' }, 'выражение записано в dynamics.fill');
-
-    // видимость по диапазонам значений
+    // «Видимость»: диапазоны значений скрывают объект
     await section('Видимость').click();
-    await page.waitForSelector('#props-body label.viz-row:has(> span:text-is("Анимация")) select', { timeout: 5000 });
-    await kind().selectOption('ranges');
-    await page.waitForSelector('#props-body label.viz-row:has(> span:text-is("Тег")) input', { timeout: 5000 });
+    await page.waitForSelector('#props-body label.viz-row:has(> span:text-is("Видимость")) select', { timeout: 5000 });
+    await kind('Видимость').selectOption('ranges');
+    await until('вид видимости ranges', () => visible()?.kind === 'ranges');
     await field('Тег').fill('Level');
-    await field('Если тег равен').check();
-    await field('Свойство').check();
-    await until('диапазоны в dynamics.visible', () => anim().visible?.ranges?.[0]?.set === true && anim().visible?.ranges?.[0]?.value === true);
-    assert.deepEqual(anim().visible, { kind: 'ranges', source: 'Level', ranges: [{ value: true, set: true }], default: false }, 'диапазоны видимости: true → true, иначе false');
-
-    // второе значение и «иначе» для фона-числа не нужны; проверяем добавление значения
+    await setBound('От', '10');
+    await setBound('До', '45');
+    await row('Видимо').locator('input[type=checkbox]').check();
+    await until('видимость в диапазоне', () => visible().ranges[0].set === true);
+    await row('Иначе').locator('input[type=checkbox]').check();
     await page.click('#props-body .viz-add-action');
-    await until('второе значение диапазонов', () => anim().visible?.ranges?.length === 2);
-    assert.equal(anim().visible.ranges.length, 2, 'добавлено второе значение диапазонов');
+    await until('второй диапазон видимости', () => visible()?.ranges?.length === 2);
+    assert.deepEqual(visible(), {
+      kind: 'ranges', source: 'Level',
+      ranges: [{ from: 10, to: 45, set: true }, { from: 46, to: 145, set: false }],
+      default: true,
+    }, 'видимость по диапазонам');
 
-    // снятие анимации: «Нет» убирает свойство из dynamics, остальные анимации остаются
-    await kind().selectOption('');
-    await until('снятие анимации видимости', () => anim().visible === undefined);
-    assert.equal(anim().visible, undefined, 'анимация видимости снята');
-    assert.deepEqual(anim().fill, { kind: 'expression', source: '{LevelHigh} ? "#e74c3c" : "#2ecc71"' }, 'анимация фона сохранена');
-
-    // анимация по значению тега
-    await kind().selectOption('tag');
-    await page.waitForSelector('#props-body label.viz-row:has(> span:text-is("Тег")) input', { timeout: 5000 });
+    // видимость по значению тега и снятие
+    await kind('Видимость').selectOption('tag');
+    await until('вид видимости tag', () => visible()?.kind === 'tag');
     await field('Тег').fill('Run');
-    await until('видимость по тегу', () => anim().visible?.source === 'Run');
-    assert.deepEqual(anim().visible, { kind: 'tag', source: 'Run' }, 'видимость по значению тега');
+    await until('видимость по тегу', () => visible()?.source === 'Run');
+    assert.deepEqual(visible(), { kind: 'tag', source: 'Run' }, 'видимость по значению тега');
+    await kind('Видимость').selectOption('');
+    await until('снятие видимости', () => visible() === undefined);
+    assert.equal(draft().dynamics, undefined, 'без видимости и анимаций свойств поле dynamics удалено');
+
+    // «Анимация»: один тег, диапазоны «от–до», в строке цвет фона и мерцание
+    await section('Анимация').click();
+    await page.waitForSelector('#props-body label.viz-row:has(> span:text-is("Анимация")) select', { timeout: 5000 });
+    await kind('Анимация').selectOption('ranges');
+    await until('вид анимации ranges', () => animation()?.kind === 'ranges');
+    await field('Тег').fill('Level');
+    await setBound('До', '49');
+    await row('Фон').nth(0).locator('input[type=checkbox]').check();
+    await until('фон первой строки', () => animation().rows[0].set?.fill !== undefined);
+    await row('Фон').nth(0).locator('.viz-cval').fill('#2ecc71');
+    await row('Фон').nth(0).locator('.viz-cval').blur();
+    await row('Мерцание').nth(0).locator('input[type=checkbox]').check();
+    await until('цвет и мерцание первой строки', () => animation().rows[0].set?.fill === '#2ecc71' && animation().rows[0].flash === true);
+    await page.click('#props-body .viz-add-action');
+    await until('второй диапазон анимации', () => animation()?.rows?.length === 2);
+    await row('Фон').nth(1).locator('input[type=checkbox]').check();
+    await until('фон второй строки', () => animation().rows[1].set?.fill !== undefined);
+    await row('Фон').nth(1).locator('.viz-cval').fill('#e74c3c');
+    await row('Фон').nth(1).locator('.viz-cval').blur();
+    await until('цвет второй строки', () => animation().rows[1].set?.fill === '#e74c3c');
+    // «Иначе» — третья строка «Фон» (после двух диапазонов)
+    await row('Фон').nth(2).locator('input[type=checkbox]').check();
+    await until('фон ветки иначе', () => animation().otherwise?.set?.fill !== undefined);
+    await row('Фон').nth(2).locator('.viz-cval').fill('#333333');
+    await row('Фон').nth(2).locator('.viz-cval').blur();
+    await until('цвет ветки иначе', () => animation().otherwise?.set?.fill === '#333333');
+    assert.deepEqual(animation(), {
+      kind: 'ranges', source: 'Level',
+      rows: [
+        { from: 0, to: 49, set: { fill: '#2ecc71' }, flash: true },
+        { from: 50, to: 149, set: { fill: '#e74c3c' }, flash: false },
+      ],
+      otherwise: { set: { fill: '#333333' } },
+    }, 'анимация внешнего вида по диапазонам');
+
+    // анимация по значению тега: одно свойство получает значение тега
+    await kind('Анимация').selectOption('tag');
+    await until('вид анимации tag', () => animation()?.kind === 'tag');
+    await field('Тег').fill('Level');
+    await row('Свойство').locator('select').selectOption('fill');
+    await until('приёмник значения тега', () => animation()?.source === 'Level' && animation()?.target === 'fill');
+    assert.deepEqual(animation(), { kind: 'tag', source: 'Level', target: 'fill' }, 'анимация по значению тега');
+
+    // анимация по выражению: свойство и выражение
+    await kind('Анимация').selectOption('expression');
+    await until('вид анимации expression', () => animation()?.kind === 'expression');
+    await page.click('#props-body .viz-add-action');
+    await until('выражение свойства', () => animation()?.expressions?.length === 1);
+    await field('Выражение').fill('{Level} > 50 ? "#e74c3c" : "#2ecc71"');
+    await until('текст выражения', () => animation().expressions[0].source === '{Level} > 50 ? "#e74c3c" : "#2ecc71"');
+    assert.deepEqual(animation(), {
+      kind: 'expression', source: '',
+      expressions: [{ prop: 'fill', source: '{Level} > 50 ? "#e74c3c" : "#2ecc71"' }],
+    }, 'анимация внешнего вида по выражению');
+
+    // снятие анимации
+    await kind('Анимация').selectOption('');
+    await until('снятие анимации', () => animation() === undefined);
+    assert.equal(animation(), undefined, 'анимация внешнего вида снята');
     await ctx.close();
   });
 });

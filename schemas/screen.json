@@ -36,9 +36,43 @@
                 "source": { "type": "string" },
                 "ranges": {
                   "type": "array",
-                  "items": { "type": "object", "required": ["value", "set"], "properties": { "value": {}, "set": {} } }
+                  "items": {
+                    "type": "object",
+                    "properties": { "value": {}, "from": { "type": "number" }, "to": { "type": "number" }, "set": {} }
+                  }
                 },
                 "default": {}
+              }
+            }
+          },
+          "animation": {
+            "type": "object",
+            "description": "Анимация внешнего вида: один тег, строки-диапазоны «от–до» с несколькими свойствами и мерцанием (Appearance в TIA Portal).",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "enum": ["tag", "ranges", "expression"] },
+              "source": { "type": "string" },
+              "target": { "type": "string" },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {},
+                    "from": { "type": "number" },
+                    "to": { "type": "number" },
+                    "set": { "type": "object" },
+                    "flash": { "type": "boolean" }
+                  }
+                }
+              },
+              "otherwise": {
+                "type": "object",
+                "properties": { "set": { "type": "object" }, "flash": { "type": "boolean" } }
+              },
+              "expressions": {
+                "type": "array",
+                "items": { "type": "object", "required": ["prop", "source"], "properties": { "prop": { "type": "string" }, "source": { "type": "string" } } }
               }
             }
           },

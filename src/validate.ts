@@ -32,6 +32,7 @@ export function validateScreen(screen: ScreenModel, path = 'screen'): Validation
     checkObjectLevel(o, path, issues);
     checkEventKinds(o, path, issues);
     checkAnimations(o, path, issues);
+    checkAnimation(o, path, issues);
   }
   return issues;
 }
@@ -80,6 +81,101 @@ function checkAnimations(o: ScreenObject, path: string, issues: ValidationIssue[
   }
 }
 
+/**
+ * Анимация внешнего вида (animation): один тег, строки-диапазоны «от–до» с несколькими свойствами и мерцанием.
+ * Вид tag — свойство-приёмник значения тега; expression — выражения по свойствам. Источник в типе faceplate —
+ * внутренняя переменная типа (vars).
+ */
+function checkAnimation(o: ScreenObject, path: string, issues: ValidationIssue[], vars?: Set<string>): void {
+  const a = o.animation;
+  if (a === undefined) return;
+  if (!a || typeof a !== 'object' || !['tag', 'ranges', 'expression'].includes(a.kind)) {
+    issues.push({ path, message: `объект «${o.name}»: анимация — неизвестный вид (допустимо: tag, ranges, expression)`, level: 'error' });
+    return;
+  }
+  const spec = typeOf(o.type)?.props ?? [];
+  // fill рисуют и типы без свойства fill в списке (шкала, индикатор, значение)
+  const known = new Set(['visible', 'flash', 'fill', ...spec.map((s) => s.key)]);
+  const checkProp = (key: string, where: string): void => {
+    if (spec.length && !known.has(key)) {
+      issues.push({ path, message: `объект «${o.name}»: анимация${where} — свойство «${key}» не применяется, у типа ${o.type} его нет`, level: 'warning' });
+    }
+  };
+  const checkVar = (src: string, where: string): void => {
+    if (!vars || o.type.startsWith('faceplate:') || src.startsWith('.')) return;
+    if (!vars.has(refRoot(src))) {
+      issues.push({ path, message: `объект «${o.name}»: анимация${where} — неизвестная переменная «${src}»`, level: 'error' });
+    }
+  };
+  if (a.kind === 'expression') {
+    const list = Array.isArray(a.expressions) ? a.expressions : [];
+    if (!list.length) {
+      issues.push({ path, message: `объект «${o.name}»: анимация (выражение) — не задано ни одного выражения`, level: 'error' });
+    }
+    for (const e of list) {
+      if (!e || typeof e.prop !== 'string' || !e.prop) {
+        issues.push({ path, message: `объект «${o.name}»: анимация (выражение) — не задано свойство`, level: 'error' });
+        continue;
+      }
+      checkProp(e.prop, ' (выражение)');
+      const src = typeof e.source === 'string' ? e.source.trim() : '';
+      if (!src) {
+        issues.push({ path, message: `объект «${o.name}»: анимация свойства «${e.prop}» — не задано выражение`, level: 'error' });
+        continue;
+      }
+      if (vars && !o.type.startsWith('faceplate:')) {
+        for (const m of src.matchAll(/\{([\w.$]+(?:\[\d+\])*)\}/g)) {
+          if (!vars.has(refRoot(m[1]))) {
+            issues.push({ path, message: `объект «${o.name}»: анимация свойства «${e.prop}» — неизвестная переменная «${m[1]}»`, level: 'error' });
+          }
+        }
+      }
+    }
+    return;
+  }
+  const src = typeof a.source === 'string' ? a.source.trim() : '';
+  if (!src) {
+    issues.push({ path, message: `объект «${o.name}»: анимация — не задан тег`, level: 'error' });
+    return;
+  }
+  checkVar(src, '');
+  if (a.kind === 'tag') {
+    const t = typeof a.target === 'string' ? a.target : '';
+    if (!t) issues.push({ path, message: `объект «${o.name}»: анимация (значение тега) — не задано свойство`, level: 'error' });
+    else checkProp(t, ' (значение тега)');
+    return;
+  }
+  if (a.rows !== undefined && !Array.isArray(a.rows)) {
+    issues.push({ path, message: `объект «${o.name}»: анимация — поле rows должно быть массивом`, level: 'error' });
+    return;
+  }
+  const rows = a.rows ?? [];
+  if (!rows.length) issues.push({ path, message: `объект «${o.name}»: анимация — не задано ни одного диапазона`, level: 'error' });
+  rows.forEach((r, i) => {
+    if (!r || typeof r !== 'object') {
+      issues.push({ path, message: `объект «${o.name}»: анимация — диапазон ${i + 1} не является объектом`, level: 'error' });
+      return;
+    }
+    const hasFrom = r.from !== undefined;
+    const hasTo = r.to !== undefined;
+    if (hasFrom || hasTo) {
+      if (hasFrom && (typeof r.from !== 'number' || !Number.isFinite(r.from))) {
+        issues.push({ path, message: `объект «${o.name}»: анимация — диапазон ${i + 1}: «от» должно быть числом`, level: 'error' });
+      }
+      if (hasTo && (typeof r.to !== 'number' || !Number.isFinite(r.to))) {
+        issues.push({ path, message: `объект «${o.name}»: анимация — диапазон ${i + 1}: «до» должно быть числом`, level: 'error' });
+      }
+      if (typeof r.from === 'number' && typeof r.to === 'number' && r.from > r.to) {
+        issues.push({ path, message: `объект «${o.name}»: анимация — диапазон ${i + 1}: «от» больше «до»`, level: 'error' });
+      }
+    } else if (r.value === undefined) {
+      issues.push({ path, message: `объект «${o.name}»: анимация — диапазон ${i + 1}: не заданы границы «от–до»`, level: 'error' });
+    }
+    for (const k of Object.keys(r.set ?? {})) checkProp(k, ` — диапазон ${i + 1}`);
+  });
+  for (const k of Object.keys(a.otherwise?.set ?? {})) checkProp(k, ' — иначе');
+}
+
 /** События объекта — только те, что даёт движок у его типа (у кнопки: click, press, release). */
 function checkEventKinds(o: ScreenObject, path: string, issues: ValidationIssue[]): void {
   if (o.type.startsWith('faceplate:')) return; // у экземпляра — имена событий интерфейса типа
@@ -123,6 +219,7 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
     checkObjectLevel(o, path, issues);
     checkEventKinds(o, path, issues);
     checkAnimations(o, path, issues, names);
+    checkAnimation(o, path, issues, names);
     for (const variable of Object.values(o.bindings ?? {})) {
       if (!names.has(refRoot(variable))) issues.push({ path, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
     }
@@ -291,6 +388,21 @@ export function renameVarRefs(o: ScreenObject, oldName: string, newName: string)
       if (ev.action !== 'setTag' || !ev.tag) continue;
       const r = renameRef(ev.tag, oldName, newName);
       if (r !== null) { ev.tag = r; changed = true; }
+    }
+  }
+  const anim = o.animation;
+  if (anim) {
+    if (anim.kind === 'expression') {
+      for (const e of anim.expressions ?? []) {
+        const next = e.source.replace(/\{([\w.$]+(?:\[\d+\])*)\}/g, (m, ref: string) => {
+          const r = renameRef(ref, oldName, newName);
+          return r === null ? m : `{${r}}`;
+        });
+        if (next !== e.source) { e.source = next; changed = true; }
+      }
+    } else {
+      const r = renameRef(anim.source, oldName, newName);
+      if (r !== null) { anim.source = r; changed = true; }
     }
   }
   for (const d of Object.values(o.dynamics ?? {})) {

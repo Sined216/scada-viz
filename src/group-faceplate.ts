@@ -22,6 +22,7 @@ function stripTags(o: ScreenObject): void {
     for (const [k, d] of Object.entries(o.dynamics)) if (d.kind !== 'expression') delete o.dynamics[k];
     if (!Object.keys(o.dynamics).length) delete o.dynamics;
   }
+  if (o.animation && o.animation.kind !== 'expression') delete o.animation;
   // события — только запись тега, других действий нет
   delete o.events;
 }
