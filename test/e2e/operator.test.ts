@@ -394,4 +394,35 @@ describe('окно оператора viz: требуемый уровень д�
       assert.deepEqual(plain, { x: '0', y: '0', anchor: 'start', base: 'text-before-edge' }, 'без alignH/alignV текст в левом верхнем углу, как раньше');
     } finally { await ctx.close(); }
   });
+
+  it('мнемосхема в окне оператора — 1:1 без масштаба: размер svg равен размеру экрана', async () => {
+    const ctx: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${rt.api.url}/operator`);
+      await openAccessScreen(page);
+      const m = await page.evaluate(() => {
+        const host = document.querySelector('#canvas scada-screen') as any;
+        const svg = host?.shadowRoot?.querySelector('svg') as SVGSVGElement | null;
+        if (!svg) return null;
+        const r = svg.getBoundingClientRect();
+        const ctm = svg.getScreenCTM();
+        const cr = document.getElementById('canvas')!.getBoundingClientRect();
+        return {
+          attrW: svg.getAttribute('width'), attrH: svg.getAttribute('height'), par: svg.getAttribute('preserveAspectRatio'),
+          w: r.width, h: r.height, a: ctm?.a, d: ctm?.d, left: r.left - cr.left, top: r.top - cr.top,
+        };
+      });
+      assert.ok(m, 'svg экрана отрисован');
+      // экран access — 640×360: в области 1280×660 вписывание растянуло бы его почти вдвое
+      assert.equal(m.attrW, '640', 'ширина svg равна ширине экрана');
+      assert.equal(m.attrH, '360', 'высота svg равна высоте экрана');
+      assert.equal(m.w, 640, 'ширина на странице — 640 px');
+      assert.equal(m.h, 360, 'высота на странице — 360 px');
+      assert.equal(m.a, 1, 'масштаб по X — 1');
+      assert.equal(m.d, 1, 'масштаб по Y — 1');
+      assert.equal(m.par, 'none', 'без вписывания по viewBox');
+      assert.deepEqual([m.left, m.top], [0, 0], 'экран прижат к левому верхнему углу');
+    } finally { await ctx.close(); }
+  });
 });

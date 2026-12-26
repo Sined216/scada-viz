@@ -338,6 +338,7 @@ function openPopup(name: string): void {
   void wsHandle.subscribePaths(paths).then(() => {
     if (!box.isConnected) return;
     const mounted = mountScreen(body, model, wsHandle!.tags, {
+      fit: false,
       onWriteError: (tag, e) => showWriteError(tag, e),
       onWriteOk: () => clearWriteError(),
       level: userLevel,
@@ -377,6 +378,7 @@ async function openScreen(name: string): Promise<void> {
   const paths = collectTagPaths(model);
   await wsHandle.subscribePaths(paths);
   current = mountScreen(el('canvas'), model, wsHandle.tags, {
+    fit: false,
     onWriteError: (tag, e) => showWriteError(tag, e),
     onWriteOk: () => clearWriteError(),
     level: userLevel,

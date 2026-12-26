@@ -507,8 +507,9 @@ export class ScadaScreen extends LitElement {
   static override styles = css`
     @keyframes viz-flash { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: .3; } }
     .viz-flash { animation: viz-flash 1s steps(1, end) infinite; }
+    svg { display: block; }
   `;
-  static override properties = { model: { type: Object }, tags: { type: Object }, vars: { attribute: false }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, level: { type: Number }, edit: { type: Boolean }, onNeedLevel: { attribute: false }, onOpenScreen: { attribute: false }, onOpenPopup: { attribute: false }, onClosePopup: { attribute: false } };
+  static override properties = { model: { type: Object }, tags: { type: Object }, vars: { attribute: false }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, level: { type: Number }, edit: { type: Boolean }, fit: { attribute: false }, onNeedLevel: { attribute: false }, onOpenScreen: { attribute: false }, onOpenPopup: { attribute: false }, onClosePopup: { attribute: false } };
   declare model?: ScreenModel;
   declare tags?: TagSource;
   /** Значения переменных для холста редактора типа faceplate (пример значений). */
@@ -521,6 +522,8 @@ export class ScadaScreen extends LitElement {
   declare onNeedLevel?: (required: number, run: () => void) => void;
   /** Режим редактора: невидимая кнопка рисуется рамкой и сеткой точек. */
   declare edit?: boolean;
+  /** Вписывать мнемосхему в размер элемента (редактор); `false` — 1:1 в пикселях экрана (окно оператора). */
+  declare fit?: boolean;
   declare onOpenScreen?: (name: string) => void;
   declare onOpenPopup?: (name: string) => void;
   declare onClosePopup?: () => void;
@@ -553,8 +556,10 @@ export class ScadaScreen extends LitElement {
     const m = this.model;
     if (!m || !this.tags) return svg``;
     const g = this.grid ?? 0;
-    return svg`<svg viewBox="0 0 ${m.width} ${m.height}" width="100%" height="100%"
-      preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+    // 1:1: размеры svg равны размеру экрана, без масштабирования по viewBox
+    const one = this.fit === false;
+    return svg`<svg viewBox="0 0 ${m.width} ${m.height}" width=${one ? m.width : '100%'} height=${one ? m.height : '100%'}
+      preserveAspectRatio=${one ? 'none' : 'xMidYMid meet'} xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
       ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style=${`fill:${m.gridColor ?? 'var(--mute,#A7B8C7)'};opacity:.5`}/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
       ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, this.vars, undefined, this.level ?? 0, this.onNeedLevel, undefined, this.onWriteOk, { edit: this.edit, onOpenScreen: this.onOpenScreen, onOpenPopup: this.onOpenPopup, onClosePopup: this.onClosePopup })))}
@@ -576,6 +581,8 @@ export interface MountOptions {
   onOpenScreen?: (name: string) => void;
   onOpenPopup?: (name: string) => void;
   onClosePopup?: () => void;
+  /** `false` — мнемосхема 1:1 в пикселях экрана (окно оператора); по умолчанию вписывается в контейнер. */
+  fit?: boolean;
 }
 
 /** Подключить экран к контейнеру. Возвращает отмену и установку уровня. */
@@ -590,6 +597,7 @@ export function mountScreen(container: HTMLElement, model: ScreenModel, tags: Ta
   el.onOpenScreen = opts.onOpenScreen;
   el.onOpenPopup = opts.onOpenPopup;
   el.onClosePopup = opts.onClosePopup;
+  el.fit = opts.fit ?? true;
   el.tags = tags;
   container.append(el);
   return { dispose: () => { el.remove(); }, setLevel: (level: number) => { el.level = level; } };
