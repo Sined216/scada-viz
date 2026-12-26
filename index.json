@@ -11,6 +11,14 @@
       ],
       "versions": [
         {
+          "version": "0.8.6",
+          "coreApi": "^1.0",
+          "archive": "releases/viz-0.8.6.tgz",
+          "sha256": "91b61761079c48794d08a2cf0fc6a7f3a505e6c0b65e1379dcf6585a88b5ed94",
+          "size": 79248,
+          "date": "2026-12-26"
+        },
+        {
           "version": "0.8.5",
           "coreApi": "^1.0",
           "archive": "releases/viz-0.8.5.tgz",

@@ -3,5 +3,5 @@
   "description": "Условные типы и теги на драйвере-симуляторе. Типы составлены по образцу раздела 11.7, не выгрузка заказчика.",
   "formatVersion": 1,
   "languages": ["ru"],
-  "modules": [ { "id": "driver-sim", "version": "0.1.0" }, { "id": "viz", "version": "0.8.5" } ]
+  "modules": [ { "id": "driver-sim", "version": "0.1.0" }, { "id": "viz", "version": "0.8.6" } ]
 }
