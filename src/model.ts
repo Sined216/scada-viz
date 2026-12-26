@@ -17,7 +17,8 @@ export const OBJECT_EVENTS: Record<string, ReadonlyArray<{ id: string; title: st
     { id: 'press', title: 'Нажатие' },
     { id: 'release', title: 'Отпускание' },
   ],
-  // невидимая кнопка (область наложения): те же события, что у кнопки
+  // устаревший тип невидимой кнопки: читается старыми проектами, при открытии в редакторе
+  // переводится в base:button с props.invisible (migrateHotspots)
   'base:hotspot': [
     { id: 'click', title: 'Клик' },
     { id: 'press', title: 'Нажатие' },
@@ -285,10 +286,21 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'fill', label: 'Фон', kind: 'color', group: 'Заливка' },
       { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Контур' },
       { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 1, group: 'Контур' },
+      { key: 'invisible', label: 'Невидимая', kind: 'check', hint: 'Кнопка не отрисовывается: в редакторе — рамка с сеткой точек, в окне оператора — прозрачная область с событиями кнопки' },
     ] },
-  // невидимая кнопка: в runtime прозрачная область с событиями кнопки, в редакторе — рамка и сетка точек
-  { type: 'base:hotspot', label: 'Невидимая кнопка', defaults: () => ({ name: 'hotspot1', type: 'base:hotspot', x: 40, y: 40, width: 120, height: 40, props: {} }), props: [] },
 ];
+
+/** Устаревший тип base:hotspot → base:button со свойством invisible. Возвращает true, если документ изменён. */
+export function migrateHotspots(objects: ScreenObject[] | undefined): boolean {
+  let changed = false;
+  for (const o of objects ?? []) {
+    if (o.type !== 'base:hotspot') continue;
+    o.type = 'base:button';
+    o.props = { ...(o.props ?? {}), invisible: true };
+    changed = true;
+  }
+  return changed;
+}
 /** Дополнительные типы объектов, которые регистрирует каталог faceplate. */
 let extraObjectTypes: ObjectType[] = [];
 export function setExtraObjectTypes(types: ObjectType[]): void { extraObjectTypes = types; }

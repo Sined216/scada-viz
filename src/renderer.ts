@@ -296,31 +296,33 @@ function eventHandlers(o: ScreenObject, ctx: Ctx): Record<'click' | 'press' | 'r
   return { click: onEvent('click'), press: onEvent('press'), release: onEvent('release') };
 }
 
-def('base:button', (o, ctx) => {
+// Невидимая кнопка — свойство «Невидимая» обычной кнопки: в runtime прозрачная область с её событиями,
+// в редакторе — рамка и сетка точек. forceInvisible — устаревший тип base:hotspot.
+let hotspotSeq = 0;
+function renderButton(o: ScreenObject, ctx: Ctx, forceInvisible: boolean): TemplateResult {
   const w = o.width ?? 100, h = o.height ?? 30;
+  if (forceInvisible || o.props?.invisible === true) {
+    if (ctx.edit) {
+      const id = 'vzh' + (++hotspotSeq);
+      return svg`<g pointer-events="none">
+        <defs><pattern id=${id} width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" style="fill:#A7B8C7;opacity:.8"></circle></pattern></defs>
+        <rect x="0" y="0" width=${w} height=${h} fill=${'url(#' + id + ')'} stroke="#16B8A6" stroke-width="1" stroke-dasharray="4 2"></rect>
+      </g>`;
+    }
+    const ev = eventHandlers(o, ctx);
+    return svg`<g @click=${ev.click} @pointerdown=${ev.press} @pointerup=${ev.release} style="cursor:pointer">
+      <rect x="0" y="0" width=${w} height=${h} fill="transparent" pointer-events="all"></rect>
+    </g>`;
+  }
   const ev = eventHandlers(o, ctx);
   return svg`<g @click=${ev.click} @pointerdown=${ev.press} @pointerup=${ev.release} style="cursor:pointer">
     <rect x="0" y="0" width=${w} height=${h} rx="4" fill=${String(prop(o, 'fill', ctx) ?? '#2b3a4a')} stroke=${String(prop(o, 'stroke', ctx) ?? '#4a5a6a')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></rect>
     <text x=${w / 2} y=${h / 2 + 5} text-anchor="middle" fill="#e6e6e6" font-size="13" font-family="Segoe UI, sans-serif">${String(prop(o, 'text', ctx) ?? '')}</text>
   </g>`;
-});
+}
 
-// Невидимая кнопка: в runtime — прозрачная область с событиями кнопки, в редакторе — рамка и сетка точек.
-let hotspotSeq = 0;
-def('base:hotspot', (o, ctx) => {
-  const w = o.width ?? 120, h = o.height ?? 40;
-  if (ctx.edit) {
-    const id = 'vzh' + (++hotspotSeq);
-    return svg`<g pointer-events="none">
-      <defs><pattern id=${id} width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" style="fill:#A7B8C7;opacity:.8"></circle></pattern></defs>
-      <rect x="0" y="0" width=${w} height=${h} fill=${'url(#' + id + ')'} stroke="#16B8A6" stroke-width="1" stroke-dasharray="4 2"></rect>
-    </g>`;
-  }
-  const ev = eventHandlers(o, ctx);
-  return svg`<g @click=${ev.click} @pointerdown=${ev.press} @pointerup=${ev.release} style="cursor:pointer">
-    <rect x="0" y="0" width=${w} height=${h} fill="transparent" pointer-events="all"></rect>
-  </g>`;
-});
+def('base:button', (o, ctx) => renderButton(o, ctx, false));
+def('base:hotspot', (o, ctx) => renderButton(o, ctx, true));
 
 // ---- faceplate v2: окно с внутренними переменными и привязками экземпляра ----
 function resolveVars(type: FaceplateType, bindings: InstanceBindings, tags: TagSource): Record<string, unknown> {

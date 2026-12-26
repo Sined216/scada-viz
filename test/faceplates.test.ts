@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FaceplateType } from '../src/model.js';
+import { migrateHotspots, type FaceplateType, type ScreenObject } from '../src/model.js';
 import { getFaceplate, setCatalog, setCatalogFromSection, unwrapFaceplate, wrapFaceplate } from '../src/faceplates.js';
 import { instanceState, migrateLegacyType, migrateInstanceBindings, renameBindings, validateFaceplate, validateSection } from '../src/validate.js';
 
@@ -280,7 +280,7 @@ test('события интерфейса: невидимая кнопка — �
   const withHot = (): FaceplateType => ({
     ...doc(),
     objects: [...doc().objects,
-      { name: 'hot', type: 'base:hotspot', x: 0, y: 30, width: 40, height: 40, events: { click: [{ action: 'openPopup', popup: 'popup1' }] } }],
+      { name: 'hot', type: 'base:button', x: 0, y: 30, width: 40, height: 40, props: { invisible: true }, events: { click: [{ action: 'openPopup', popup: 'popup1' }] } }],
     events: [{ name: 'open', item: 'hot', event: 'click' }],
   });
   assert.deepEqual(validateFaceplate(withHot(), 'faceplates/AnalogOutput.json'), [], 'событие click невидимой кнопки допустимо');
@@ -294,6 +294,19 @@ test('события интерфейса: невидимая кнопка — �
   const issues = validateFaceplate(wrong, 'faceplates/AnalogOutput.json');
   assert.ok(issues.some((i) => /у объекта «hot» есть только события click, press, release/.test(i.message)), 'чужой вид события у невидимой кнопки отклоняется');
   assert.ok(!issues.some((i) => /нет событий/.test(i.message)), 'невидимая кнопка — не «объект без событий»');
+});
+
+test('migrateHotspots: устаревшая невидимая кнопка становится кнопкой со свойством invisible', () => {
+  const objects: ScreenObject[] = [
+    { name: 'hot', type: 'base:hotspot', x: 0, y: 0, width: 40, height: 40, events: { click: [{ action: 'closePopup' }] } },
+    { name: 'btn', type: 'base:button', x: 0, y: 50, width: 80, height: 30, props: { text: 'Кнопка' } },
+  ];
+  assert.equal(migrateHotspots(objects), true, 'документ изменён');
+  assert.equal(objects[0].type, 'base:button');
+  assert.equal(objects[0].props?.invisible, true, 'свойство «Невидимая» включено');
+  assert.deepEqual(objects[0].events?.click, [{ action: 'closePopup' }], 'события сохранены');
+  assert.equal(objects[1].props?.invisible, undefined, 'обычная кнопка не тронута');
+  assert.equal(migrateHotspots(objects), false, 'повторная миграция ничего не меняет');
 });
 
 test('события экземпляра: действие на объявленное событие допустимо, на чужое — ошибка', () => {

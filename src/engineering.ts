@@ -2,7 +2,7 @@
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type DialogAnswer, type DialogSpec, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
-import { objectEvents, setObjectLevel, typeOf, type Action, type PropSpec, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
+import { migrateHotspots, objectEvents, setObjectLevel, typeOf, type Action, type PropSpec, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, renameVarRefs, validateFaceplate } from './validate.js';
 import { fieldLeaves, refRoot, sampleUdt, type ScadaTypeDoc } from './udt.js';
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
@@ -120,13 +120,12 @@ const TOOL_ICONS: Record<string, TemplateResult> = {
   'base:bar': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 10.5V7M8 10.5V5.5M11 10.5V8"/></svg>`,
   'base:gauge': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 11.5a5.5 5.5 0 0 1 11 0M8 11.5l3-3.2"/></svg>`,
   'base:button': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h11v6h-11z"/></svg>`,
-  'base:hotspot': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11v7h-11z" stroke-dasharray="2 1.5"/><circle cx="6" cy="8" r="0.7"/><circle cx="8.5" cy="8" r="0.7"/><circle cx="11" cy="8" r="0.7"/></svg>`,
   'faceplate:AnalogOutput': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 6h6M5 8.5h6M5 11h3"/></svg>`,
 };
 // Группы тулбокса — как в TIA Portal: «Базовые объекты» и «Элементы»
 const TOOL_GROUPS: Array<{ title: string; types: string[] }> = [
   { title: 'Базовые объекты', types: ['base:line', 'base:ellipse', 'base:circle', 'base:rect', 'base:text', 'base:image'] },
-  { title: 'Элементы', types: ['base:value', 'base:bar', 'base:gauge', 'base:button', 'base:hotspot'] },
+  { title: 'Элементы', types: ['base:value', 'base:bar', 'base:gauge', 'base:button'] },
 ];
 
 function injectStyles(): void {
@@ -402,6 +401,8 @@ class ScreenEditor implements EditorInstance {
     if (content !== null) {
       try { dirty = !s || JSON.stringify(JSON.parse(s.content)) !== JSON.stringify(this.doc); } catch { dirty = true; }
     }
+    // устаревшая невидимая кнопка base:hotspot становится кнопкой со свойством invisible
+    if (migrateHotspots(this.doc.objects)) dirty = true;
     // FR-014: миграция старых экземпляров faceplate v1 (props.tag → bindings)
     this.doc.objects = this.doc.objects.map((o) => {
       if (!o.type.startsWith('faceplate:')) return o;
@@ -1543,6 +1544,7 @@ class FaceplateEditor extends ScreenEditor {
     this.typeDoc.events ??= [];
     // одно хранилище привязки источника: props.source прежних версий переносим в bindings['props.source']
     if (migrateTypeSourceBindings(this.typeDoc)) dirty = true;
+    if (migrateHotspots(this.typeDoc.objects)) dirty = true;
     this.base = f?.version ?? null;
     this.revision = dirty ? 1 : 0;
     window.addEventListener('viz-faceplate-saved', this.onFaceplateSaved);

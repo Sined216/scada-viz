@@ -32,6 +32,26 @@ async function openVizProject(browser: Browser, st: Station, name: string): Prom
   return page;
 }
 
+/** Обычная кнопка из тулбокса, у которой включено свойство «Невидимая». */
+async function addInvisibleButton(page: Page): Promise<void> {
+  await page.click('#lib-panel-body .viz-tool:has-text("Кнопка")');
+  await page.waitForSelector('#props-tabs [data-ptab=props]', { timeout: 5000 });
+  await page.click('#props-tabs [data-ptab=props]');
+  await page.click('#props .pnav .pn:has-text("Внешний вид")');
+  await page.waitForSelector('#props-body .viz-row:has-text("Невидимая") input[type=checkbox]', { timeout: 5000 });
+  await page.check('#props-body .viz-row:has-text("Невидимая") input[type=checkbox]');
+  await page.waitForFunction(() => [...document.querySelectorAll('#props-body .viz-row')].some((r) => r.textContent?.includes('Невидимая') && (r.querySelector('input[type=checkbox]') as HTMLInputElement | null)?.checked === true), undefined, { timeout: 5000 });
+  // у обычной кнопки есть заготовка действия «Записать в тег» — у невидимой кнопки её убираем
+  await page.click('#props-tabs [data-ptab=events]');
+  await page.click('#props .pnav .pn:has-text("Клик")');
+  // в типе faceplate у объекта заготовки действия нет — тогда убирать нечего
+  await page.waitForSelector('#props-body .viz-del-action', { timeout: 1500 }).catch(() => {});
+  if (await page.locator('#props-body .viz-del-action').count()) {
+    await page.click('#props-body .viz-del-action');
+    await page.waitForFunction(() => !document.querySelector('#props-body .viz-del-action'), undefined, { timeout: 5000 });
+  }
+}
+
 describe('viz: всплывающие окна в редакторе', { concurrency: false }, () => {
   let st: Station, browser: Browser;
   before(async () => { st = await startStation(undefined, { modules: { devModules: [simModule, vizModule], heartbeatMs: 200 } }); browser = await launch(); });
@@ -69,8 +89,8 @@ describe('viz: всплывающие окна в редакторе', { concurr
     for (let i = 0; i < 40 && doc.titleBar !== true; i++) { await sleep(50); doc = JSON.parse(st.draft(P, 'modules/viz/popups/popup1.json') ?? '{}') as typeof doc; }
     assert.equal(doc.titleBar, true);
 
-    // невидимая кнопка из тулбокса: в документе — base:hotspot, в свойствах — события движка
-    await page.click('#lib-panel-body .viz-tool:has-text("Невидимая кнопка")');
+    // невидимая кнопка — обычная кнопка со свойством «Невидимая»; в свойствах — события движка
+    await addInvisibleButton(page);
     await page.waitForSelector('#props-tabs [data-ptab=events]', { timeout: 5000 });
     await page.click('#props-tabs [data-ptab=events]');
     await page.waitForSelector('#props .pnav .pn:has-text("Клик")', { timeout: 5000 });
@@ -90,9 +110,10 @@ describe('viz: всплывающие окна в редакторе', { concurr
     // сохранение: действия в документе окна
     await page.keyboard.press('Control+s');
     await page.waitForFunction(() => !document.querySelector('.tab[data-tab="viz:popup:popup1"] i'), null, { timeout: 10000 });
-    const saved = JSON.parse(st.work(P, 'modules/viz/popups/popup1.json')) as { objects: Array<{ type: string; events?: Record<string, Array<Record<string, unknown>>> }> };
-    const hs = saved.objects.find((o) => o.type === 'base:hotspot');
-    assert.ok(hs, 'невидимая кнопка сохранена в документ окна');
+    const saved = JSON.parse(st.work(P, 'modules/viz/popups/popup1.json')) as { objects: Array<{ type: string; props?: Record<string, unknown>; events?: Record<string, Array<Record<string, unknown>>> }> };
+    const hs = saved.objects.find((o) => o.type === 'base:button' && o.props?.invisible === true);
+    assert.ok(hs, 'невидимая кнопка сохранена в документ окна обычной кнопкой со свойством invisible');
+    assert.equal(saved.objects.filter((o) => o.type === 'base:hotspot').length, 0, 'отдельного типа невидимой кнопки в документе нет');
     assert.deepEqual(hs!.events!.click, [
       { action: 'closePopup' },
       { action: 'openScreen', screen: 'main' },
@@ -101,14 +122,14 @@ describe('viz: всплывающие окна в редакторе', { concurr
 
     // экран main: невидимая кнопка открывает всплывающее окно popup1
     await page.click('.tab[data-tab="viz:screen:main"]');
-    await page.click('#lib-panel-body .viz-tool:has-text("Невидимая кнопка")');
+    await addInvisibleButton(page);
     await page.click('#props-tabs [data-ptab=events]');
     await page.selectOption('#props-body .viz-add-action', 'openPopup');
     await page.waitForSelector('#props-body .viz-row:has-text("Всплывающее окно") select', { timeout: 5000 });
     await page.keyboard.press('Control+s');
     await page.waitForFunction(() => !document.querySelector('.tab[data-tab="viz:screen:main"] i'), null, { timeout: 10000 });
-    const main = JSON.parse(st.work(P, 'modules/viz/screens/main.json')) as { objects: Array<{ type: string; events?: Record<string, Array<Record<string, unknown>>> }> };
-    assert.deepEqual(main.objects.find((o) => o.type === 'base:hotspot')?.events?.click, [{ action: 'openPopup', popup: 'popup1' }]);
+    const main = JSON.parse(st.work(P, 'modules/viz/screens/main.json')) as { objects: Array<{ type: string; props?: Record<string, unknown>; events?: Record<string, Array<Record<string, unknown>>> }> };
+    assert.deepEqual(main.objects.find((o) => o.type === 'base:button' && o.props?.invisible === true)?.events?.click, [{ action: 'openPopup', popup: 'popup1' }]);
 
     // правая кнопка по окну в дереве → «Удалить всплывающее окно…»: файл и вкладка уходят
     await page.click('[data-node="viz:popups"] .car');
@@ -137,8 +158,8 @@ describe('viz: всплывающие окна в редакторе', { concurr
     await page.fill('#dialog [data-field=name]', 'HotFP');
     await page.click('#dialog [data-btn=ok]');
     await page.waitForSelector('.tab[data-tab="viz:faceplate:HotFP"]', { timeout: 8000 });
-    // невидимая кнопка внутри типа: её события — как у кнопки
-    await page.click('#lib-panel-body .viz-tool:has-text("Невидимая кнопка")');
+    // невидимая кнопка внутри типа: обычная кнопка со свойством «Невидимая», события — как у кнопки
+    await addInvisibleButton(page);
     await page.waitForSelector('#props-tabs [data-ptab=events]', { timeout: 5000 });
     await page.click('#props-tabs [data-ptab=events]');
     await page.waitForSelector('#props .pnav .pn:has-text("Клик")', { timeout: 5000 });
@@ -150,12 +171,12 @@ describe('viz: всплывающие окна в редакторе', { concurr
     await page.waitForSelector(nameIn, { timeout: 5000 });
     await page.fill(nameIn, 'open');
     await page.press(nameIn, 'Tab');
-    let typeDoc: { objects?: Array<{ name: string; type: string }>; events?: Array<Record<string, string>> } | null = null;
+    let typeDoc: { objects?: Array<{ name: string; type: string; props?: Record<string, unknown> }>; events?: Array<Record<string, string>> } | null = null;
     for (let i = 0; i < 60 && !(typeDoc?.events ?? []).length; i++) {
       typeDoc = JSON.parse(st.draft('Виз-Соб8', 'library/faceplate/HotFP.json') ?? '{}')?.payload ?? null;
       if (!(typeDoc?.events ?? []).length) await sleep(50);
     }
-    const hotName = (typeDoc?.objects ?? []).find((o) => o.type === 'base:hotspot')?.name;
+    const hotName = (typeDoc?.objects ?? []).find((o) => o.type === 'base:button' && o.props?.invisible === true)?.name;
     assert.ok(hotName, 'невидимая кнопка в документе типа');
     assert.deepEqual(typeDoc?.events, [{ name: 'open', item: hotName, event: 'click' }], 'событие интерфейса типа объявлено от невидимой кнопки');
     // без выделения: вкладка «События» типа предлагает невидимую кнопку источником
@@ -181,6 +202,7 @@ describe('viz: всплывающее окно в окне оператора', 
     writeFileSync(join(dir, 'popups/popup1.json'), JSON.stringify({
       name: 'popup1', width: 480, height: 320, title: 'Управление', titleBar: true, objects: [
         { name: 'btn_close', type: 'base:button', x: 20, y: 40, width: 160, height: 30, props: { text: 'Закрыть окно' }, events: { click: [{ action: 'closePopup' }] } },
+        // устаревший тип base:hotspot: читается без миграции (совместимость старых документов)
         { name: 'hs_close', type: 'base:hotspot', x: 20, y: 240, width: 200, height: 40, events: { click: [{ action: 'closePopup' }] } },
       ],
     }, null, 2));
@@ -191,8 +213,8 @@ describe('viz: всплывающее окно в окне оператора', 
     }, null, 2));
     writeFileSync(join(dir, 'screens/popups.json'), JSON.stringify({
       name: 'Окна', width: 640, height: 360, objects: [
-        { name: 'hs_open', type: 'base:hotspot', x: 20, y: 20, width: 120, height: 60, events: { click: [{ action: 'openPopup', popup: 'popup1' }] } },
-        { name: 'hs_open2', type: 'base:hotspot', x: 160, y: 20, width: 120, height: 60, events: { click: [{ action: 'openPopup', popup: 'popup2' }] } },
+        { name: 'hs_open', type: 'base:button', x: 20, y: 20, width: 120, height: 60, props: { invisible: true }, events: { click: [{ action: 'openPopup', popup: 'popup1' }] } },
+        { name: 'hs_open2', type: 'base:button', x: 160, y: 20, width: 120, height: 60, props: { invisible: true }, events: { click: [{ action: 'openPopup', popup: 'popup2' }] } },
         { name: 'btn_scr', type: 'base:button', x: 20, y: 100, width: 180, height: 30, props: { text: 'Открыть второй экран' }, events: { click: [{ action: 'openScreen', screen: 'second' }] } },
       ],
     }, null, 2));
@@ -201,7 +223,7 @@ describe('viz: всплывающее окно в окне оператора', 
       variables: [{ name: 'v', dataType: 'Real', default: 0 }],
       width: 60, height: 60, objects: [
         { name: 'box', type: 'base:rect', x: 0, y: 0, width: 60, height: 60, props: { fill: '#223344', stroke: 'none' } },
-        { name: 'hot_open', type: 'base:hotspot', x: 0, y: 0, width: 60, height: 60 },
+        { name: 'hot_open', type: 'base:button', x: 0, y: 0, width: 60, height: 60, props: { invisible: true } },
       ],
       events: [{ name: 'open', item: 'hot_open', event: 'click' }],
     };
