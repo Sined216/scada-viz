@@ -570,7 +570,7 @@ describe('viz в Engineering', { concurrency: false }, () => {
     await rightClickObject(objects()[1]);
     await page.waitForSelector('.viz-ctx[data-menu="object"]', { timeout: 3000 });
     const acts = await page.locator('.viz-ctx .viz-ctx-item').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.act));
-    assert.deepEqual(acts, ['front', 'up', 'down', 'back', 'toFaceplate', 'delete'], 'пункты меню объекта: порядок слоя, faceplate из выделения и удаление');
+    assert.deepEqual(acts, ['front', 'up', 'down', 'back', 'copy', 'cut', 'paste', 'dup', 'toFaceplate', 'delete'], 'пункты меню объекта: порядок слоя, буфер обмена, faceplate из выделения и удаление');
     assert.match(await page.locator('.viz-ctx').innerText(), new RegExp(secondName), 'в заголовке меню — имя объекта под курсором');
     await page.click('.viz-ctx [data-act="delete"]');
     for (let i = 0; i < 40 && objects().length > 1; i++) await page.waitForTimeout(100);

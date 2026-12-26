@@ -93,6 +93,15 @@ const iconDown = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><pa
 const iconPencil = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.4l3 3-8.1 8.1H2.5v-3z"/><path d="M9.2 3.8l3 3"/></svg>`;
 const iconEye = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="1.8"/></svg>`;
 const iconEyeOff = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="1.8"/><path d="M2.6 2.6l10.8 10.8"/></svg>`;
+const iconCopy = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M3.5 10.5h-1v-8h8v1"/></svg>`;
+const iconCut = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10.2L11 2.5M10.2 10.2L5 2.5"/></svg>`;
+const iconPaste = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5h-2v10h9v-10h-2"/><rect x="5.5" y="2.5" width="5" height="2.5" rx="0.5"/></svg>`;
+const iconAll = svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1" stroke-dasharray="3 2"/></svg>`;
+/**
+ * Буфер обмена редактора: копия выделенных объектов, их левый верхний угол (x, y) и число вставок
+ * подряд (сдвиг каждой следующей вставки +20 px). Общий для вкладок экранов, окон и типов faceplate.
+ */
+const VIZ_CLIP: { objects: ScreenObject[]; x: number; y: number; step: number } = { objects: [], x: 0, y: 0, step: 0 };
 
 /** Число слоёв экрана: «Слой 0» … «Слой 29», как Layer_0… в TIA Portal. Слой 0 — верхний. */
 const LAYER_COUNT = 30;
@@ -203,6 +212,8 @@ function injectStyles(): void {
   .viz-ctx{position:fixed;z-index:2147483000;min-width:210px;padding:4px;display:flex;flex-direction:column;gap:2px;background:var(--panel,#172431);border:1px solid var(--line,#293C4D);border-radius:var(--r-sm,4px);box-shadow:0 10px 28px rgba(0,0,0,.5)}
   .viz-ctx-item{display:flex;align-items:center;gap:8px;padding:5px 8px;background:none;border:0;border-radius:4px;color:var(--text,#E2EAF1);font:inherit;font-size:12px;text-align:left;cursor:pointer}
   .viz-ctx-item:hover{background:var(--hover,#24394A)}
+  .viz-ctx-item:disabled{opacity:.4;cursor:not-allowed}
+  .viz-ctx-item:disabled:hover{background:none}
   .viz-ctx-item.on{color:var(--accent,#16B8A6)}
   .viz-ctx-item .ico{width:14px;height:14px;flex:none}
   .viz-ctx-title{padding:4px 8px 6px;font-size:11px;color:var(--mute,#A7B8C7);border-bottom:1px solid var(--line,#293C4D);margin-bottom:2px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -342,6 +353,10 @@ class ScreenEditor implements EditorInstance {
   protected get primary(): number { const a = [...this.sel]; return a.length ? a[a.length - 1] : -1; }
   protected undoStack: string[] = [];
   protected redoStack: string[] = [];
+  /** Серия сдвигов стрелками одной и той же выборки идёт одной записью в undo. */
+  protected nudgeMark: string | null = null;
+  /** Идёт сдвиг стрелками: changed() не сбрасывает nudgeMark, пока серия не закончена. */
+  protected nudging = false;
   protected revision = 0;
   protected savedRevision = 0;
   /** FR-009: обновляем каталог и перерисовываем экземпляры при сохранении типа в другой вкладке. */
@@ -430,6 +445,7 @@ class ScreenEditor implements EditorInstance {
     this.doc.objects.forEach((o) => { o.layer = layerOf(o); });
     this.normalizeLayers();
     window.addEventListener('viz-faceplate-saved', this.onFaceplateSaved);
+    document.addEventListener('keydown', this.onKey);
     this.base = f?.version ?? null;
     this.revision = dirty ? 1 : 0;
     this.savedRevision = 0;
@@ -459,6 +475,7 @@ class ScreenEditor implements EditorInstance {
   }
 
   protected commit(mutate: () => void): void {
+    this.nudgeMark = null;
     this.undoStack.push(JSON.stringify(this.doc));
     if (this.undoStack.length > 100) this.undoStack.shift();
     this.redoStack = [];
@@ -470,6 +487,7 @@ class ScreenEditor implements EditorInstance {
   protected draftPath(): string { return this.path; }
   protected draftContent(): string { return JSON.stringify(this.doc, null, 2) + '\n'; }
   protected changed(): void {
+    if (!this.nudging) this.nudgeMark = null; // любая правка, кроме сдвига стрелками, закрывает серию
     this.ctx.setDirty(this.revision !== this.savedRevision);
     void this.ctx.project.draft(this.draftPath(), this.draftContent());
     this.paint();
@@ -498,6 +516,7 @@ class ScreenEditor implements EditorInstance {
     return out;
   }
   private pickOne(index: number): void {
+    this.nudgeMark = null;
     this.sel.clear();
     if (index >= 0) this.sel.add(index);
     this.afterSelect();
@@ -534,6 +553,149 @@ class ScreenEditor implements EditorInstance {
   removeSelected(): void {
     if (!this.sel.size) return;
     this.commit(() => { this.doc.objects = this.doc.objects.filter((_, i) => !this.sel.has(i)); this.sel.clear(); });
+  }
+  /** Свободное имя объекта: к занятому имени добавляется 2, 3, … */
+  private uniqueName(base: string): string {
+    if (!this.doc.objects.some((o) => o.name === base)) return base;
+    for (let k = 2; ; k++) {
+      const nm = `${base}${k}`;
+      if (!this.doc.objects.some((o) => o.name === nm)) return nm;
+    }
+  }
+  /** Записать выделенные объекты в буфер обмена редактора. */
+  private clipSelected(): boolean {
+    const objs = [...this.sel].sort((a, b) => a - b)
+      .map((i) => this.doc.objects[i]).filter((o): o is ScreenObject => !!o);
+    if (!objs.length) return false;
+    const copies = objs.map((o) => JSON.parse(JSON.stringify(o)) as ScreenObject);
+    const lefts = copies.map((o) => { const { w } = bbox(o); return Math.min(o.x, o.x + w); });
+    const tops = copies.map((o) => { const { h } = bbox(o); return Math.min(o.y, o.y + h); });
+    VIZ_CLIP.objects = copies;
+    VIZ_CLIP.x = Math.min(...lefts);
+    VIZ_CLIP.y = Math.min(...tops);
+    VIZ_CLIP.step = 0;
+    return true;
+  }
+  /** Есть ли что вставлять (буфер обмена редактора не пуст). */
+  hasClipboard(): boolean { return VIZ_CLIP.objects.length > 0; }
+  /** Копировать выделенное (Ctrl+C). */
+  copySelected(): boolean { return this.clipSelected(); }
+  /** Вырезать выделенное (Ctrl+X): в буфер обмена и удалить с экрана. */
+  cutSelected(): void {
+    if (!this.clipSelected()) return;
+    this.removeSelected();
+  }
+  /**
+   * Вставить из буфера обмена (Ctrl+V). Без точки — со сдвигом 20 px (каждая следующая вставка ещё +20);
+   * с точкой — левым верхним углом объекта в эту точку (правой кнопкой по холсту).
+   */
+  pasteClipboard(at?: { x: number; y: number } | null): void {
+    const clip = VIZ_CLIP;
+    if (!clip.objects.length) return;
+    const dx = at ? at.x - clip.x : 20 * (clip.step + 1);
+    const dy = at ? at.y - clip.y : 20 * (clip.step + 1);
+    if (!at) clip.step++; // счётчик серии растёт только у вставок без точки (Ctrl+V)
+    const placed: ScreenObject[] = [];
+    this.commit(() => {
+      for (const src of clip.objects) {
+        const o = JSON.parse(JSON.stringify(src)) as ScreenObject;
+        o.name = this.uniqueName(o.name);
+        o.x = this.snapVal(o.x + dx);
+        o.y = this.snapVal(o.y + dy);
+        o.layer = layerOf(o);
+        this.doc.objects.splice(this.layerEndOf(this.doc.objects, o.layer), 0, o);
+        placed.push(o);
+      }
+      this.sel = new Set(placed.map((o) => this.doc.objects.indexOf(o)));
+      for (const o of placed) this.clampToScreen(o);
+    });
+  }
+  /** Дублировать выделенное (Ctrl+D): копия со сдвигом 20 px; буфер обмена не меняется. */
+  duplicateSelected(): void {
+    if (!this.sel.size) return;
+    const keep = { objects: VIZ_CLIP.objects, x: VIZ_CLIP.x, y: VIZ_CLIP.y, step: VIZ_CLIP.step };
+    if (!this.clipSelected()) return;
+    this.pasteClipboard();
+    VIZ_CLIP.objects = keep.objects; VIZ_CLIP.x = keep.x; VIZ_CLIP.y = keep.y; VIZ_CLIP.step = keep.step;
+  }
+  /** Выделить все объекты видимых слоёв (Ctrl+A). */
+  selectAll(): void {
+    this.nudgeMark = null;
+    this.sel = new Set(this.doc.objects.map((_, i) => i).filter((i) => !this.hiddenLayers.has(layerOf(this.doc.objects[i]))));
+    this.afterSelect();
+  }
+  /** Снимок состояния для отмены перед первой правкой серии (наследник со своим undo переопределяет). */
+  protected undoSnapshot(): void {
+    this.undoStack.push(JSON.stringify(this.doc));
+    if (this.undoStack.length > 100) this.undoStack.shift();
+    this.redoStack = [];
+  }
+  /** Сдвинуть выделенное стрелками: 1 px, с Shift — 10 px. Серия сдвигов — одна запись в undo. */
+  nudge(dx: number, dy: number): void {
+    if (!this.sel.size) return;
+    const moved: Array<{ o: ScreenObject; x: number; y: number }> = [];
+    for (const i of this.sel) {
+      const o = this.doc.objects[i];
+      if (!o) continue;
+      const x = o.x; const y = o.y;
+      o.x += dx; o.y += dy;
+      this.clampToScreen(o);
+      moved.push({ o, x, y });
+    }
+    // всё выделение упёрлось в границу экрана — сдвига нет, запись отмены не нужна
+    if (!moved.some((v) => v.o.x !== v.x || v.o.y !== v.y)) return;
+    const key = [...this.sel].sort((a, b) => a - b).join(',');
+    if (this.nudgeMark !== key) {
+      this.nudgeMark = key;
+      this.undoSnapshot();
+    }
+    this.nudging = true;
+    try { this.revision++; this.changed(); } finally { this.nudging = false; }
+  }
+  /**
+   * Горячие клавиши редактора (работают только у видимой вкладки и не в полях ввода):
+   * Ctrl+C/X/V/D, Delete, Ctrl+A, Esc — снять выделение, стрелки — сдвиг (Ctrl+Z/Y — оболочка).
+   */
+  protected onKey = (e: KeyboardEvent): void => {
+    if (e.defaultPrevented || !this.isActive()) return;
+    if (document.querySelector('.overlay')) return; // открыт модальный диалог или оверлей оболочки (например, «Модули»)
+    const t = e.target as HTMLElement | null;
+    if (t && typeof t.closest === 'function' && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    // буквы — по физической клавише (e.code): в русской раскладке e.key равен 'с'/'ч'/'м'/'в'/'ф'
+    const letter = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : key;
+    if (mod && !e.altKey) {
+      if (letter === 'c' && this.sel.size) { e.preventDefault(); this.copySelected(); return; }
+      if (letter === 'x' && this.sel.size) { e.preventDefault(); this.cutSelected(); return; }
+      if (letter === 'v' && this.hasClipboard()) { e.preventDefault(); this.pasteClipboard(); return; }
+      if (letter === 'd' && this.sel.size) { e.preventDefault(); this.duplicateSelected(); return; }
+      if (letter === 'a') { e.preventDefault(); this.selectAll(); return; }
+      // Ctrl+Z / Ctrl+Y обрабатывает оболочка (вызывает undo()/redo() активного редактора) — здесь не дублируем
+      return;
+    }
+    if (e.altKey) return;
+    if (key === 'delete' || key === 'backspace') {
+      if (this.sel.size) { e.preventDefault(); this.removeSelected(); }
+      return;
+    }
+    if (key === 'escape') {
+      if (this.sel.size) { e.preventDefault(); this.pickOne(-1); }
+      return;
+    }
+    if (key.startsWith('arrow') && this.sel.size) {
+      e.preventDefault();
+      const d = e.shiftKey ? 10 : 1;
+      const dx = key === 'arrowleft' ? -d : key === 'arrowright' ? d : 0;
+      const dy = key === 'arrowup' ? -d : key === 'arrowdown' ? d : 0;
+      this.nudge(dx, dy);
+    }
+  };
+  /** Вкладка редактора активна и видима (скрытые вкладки горячие клавиши не перехватывают). */
+  private isActive(): boolean {
+    if (!this.element.isConnected) return false;
+    const r = this.element.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
   }
   /** Создать тип faceplate из выделенных объектов и заменить их экземпляром; ссылки на теги удаляются. */
   async createFaceplateFromSelection(): Promise<void> {
@@ -685,13 +847,32 @@ class ScreenEditor implements EditorInstance {
       <button class="viz-ctx-item" data-act="back" title="Поместить под остальные объекты своего слоя"
         @click=${() => { this.reorder('back'); this.closeContextMenu(); }}>${iconBack}<span>На задний план слоя</span></button>
       <div class="viz-ctx-sep"></div>
+      <button class="viz-ctx-item" data-act="copy" title="Копировать в буфер обмена редактора (Ctrl+C)"
+        @click=${() => { this.copySelected(); this.closeContextMenu(); }}>${iconCopy}<span>Копировать</span></button>
+      <button class="viz-ctx-item" data-act="cut" title="Вырезать: копировать в буфер обмена и удалить (Ctrl+X)"
+        @click=${() => { this.cutSelected(); this.closeContextMenu(); }}>${iconCut}<span>Вырезать</span></button>
+      <button class="viz-ctx-item" data-act="paste" title="Вставить из буфера обмена (Ctrl+V)" ?disabled=${!this.hasClipboard()}
+        @click=${() => { this.pasteClipboard(); this.closeContextMenu(); }}>${iconPaste}<span>Вставить</span></button>
+      <button class="viz-ctx-item" data-act="dup" title="Дублировать выделенное со сдвигом 20 px (Ctrl+D)"
+        @click=${() => { this.duplicateSelected(); this.closeContextMenu(); }}>${iconCopy}<span>Дублировать</span></button>
+      <div class="viz-ctx-sep"></div>
       ${this.dialog ? html`<button class="viz-ctx-item" data-act="toFaceplate" title="Собрать выделенные объекты в новый тип faceplate и заменить их экземпляром"
         @click=${() => { this.closeContextMenu(); void this.createFaceplateFromSelection(); }}>${iconFaceplate}<span>Создать faceplate из выделения…</span></button>` : nothing}
-      <button class="viz-ctx-item" data-act="delete" title="Удалить выбранное"
+      <button class="viz-ctx-item" data-act="delete" title="Удалить выбранное (Delete)"
         @click=${() => { this.removeSelected(); this.closeContextMenu(); }}>${iconTrash}<span>Удалить</span></button>
     `);
   }
-  private openContextMenu(e: MouseEvent, kind: 'layer' | 'object', body: TemplateResult): void {
+  /** Контекстное меню пустого места холста: вставка в точку курсора и выделение всего. */
+  private canvasMenu(e: MouseEvent, at: { x: number; y: number }): void {
+    this.openContextMenu(e, 'canvas', html`
+      <div class="viz-ctx-title">Холст экрана</div>
+      <button class="viz-ctx-item" data-act="paste" title="Вставить из буфера обмена: левый верхний угол — в точку курсора" ?disabled=${!this.hasClipboard()}
+        @click=${() => { this.pasteClipboard(at); this.closeContextMenu(); }}>${iconPaste}<span>Вставить сюда</span></button>
+      <button class="viz-ctx-item" data-act="all" title="Выделить все объекты видимых слоёв (Ctrl+A)" ?disabled=${!this.doc.objects.length}
+        @click=${() => { this.selectAll(); this.closeContextMenu(); }}>${iconAll}<span>Выделить всё</span></button>
+    `);
+  }
+  private openContextMenu(e: MouseEvent, kind: 'layer' | 'object' | 'canvas', body: TemplateResult): void {
     e.preventDefault();
     e.stopPropagation();
     this.closeContextMenu();
@@ -708,7 +889,7 @@ class ScreenEditor implements EditorInstance {
     host.style.visibility = '';
     this.ctxMenu = host;
     const away = (ev: PointerEvent): void => { if (!host.contains(ev.target as Node)) this.closeContextMenu(); };
-    const esc = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') this.closeContextMenu(); };
+    const esc = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.closeContextMenu(); } };
     this.ctxOff = { away, esc };
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', esc, true);
@@ -834,6 +1015,7 @@ class ScreenEditor implements EditorInstance {
   }
   private onDown = (e: MouseEvent): void => {
     if (e.button !== 0) return; // правая кнопка — контекстное меню объекта
+    this.nudgeMark = null; // новый клик закрывает серию сдвигов стрелками
     const handle = (e.target as SVGElement | null)?.getAttribute?.('data-handle') ?? null;
     if (handle && this.primary >= 0) {
       const o = this.doc.objects[this.primary];
@@ -943,6 +1125,7 @@ class ScreenEditor implements EditorInstance {
     const p = this.toSvg(e);
     const i = this.hit(p.x, p.y);
     if (i >= 0) this.objectMenu(e, i);
+    else this.canvasMenu(e, p);
   };
   private onUp = (): void => {
     if (this.marquee) {
@@ -1032,7 +1215,7 @@ class ScreenEditor implements EditorInstance {
             @mousedown=${this.onDown} @contextmenu=${this.onContextMenu}>${this.selectionRect()}</svg>
         </div>
       </div>
-      <div class="viz-hint">Клик — выбрать, перетащить — переместить, правая кнопка по объекту — меню действий. Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
+      <div class="viz-hint">Клик — выбрать, перетащить — переместить, правая кнопка — меню действий (объект или холст). Горячие клавиши: Ctrl+C — копировать, Ctrl+X — вырезать, Ctrl+V — вставить, Ctrl+D — дублировать, Delete — удалить, Ctrl+Z / Ctrl+Y — отменить / повторить, Ctrl+A — выделить всё, Esc — снять выделение, стрелки — сдвиг на 1 px (с Shift — на 10 px). Слева в «Свойствах» — разделы: без выделения «Размер»/«Фон», у объекта «Положение»/«Внешний вид»/«Событие». Сетка — в настройках «Экраны», объекты — вкладка «Тулбокс» справа.</div>
     </div>`;
   }
   /** Значения переменных для холста: у экрана их нет, редактор типа подставляет пример значений. */
@@ -1053,6 +1236,7 @@ class ScreenEditor implements EditorInstance {
   undo(): void {
     const v = this.undoStack.pop();
     if (!v) return;
+    this.nudgeMark = null;
     this.redoStack.push(JSON.stringify(this.doc));
     this.doc = JSON.parse(v) as ScreenModel;
     this.sel.clear(); // индексы выделения относятся к прежнему массиву объектов
@@ -1062,6 +1246,7 @@ class ScreenEditor implements EditorInstance {
   redo(): void {
     const v = this.redoStack.pop();
     if (!v) return;
+    this.nudgeMark = null;
     this.undoStack.push(JSON.stringify(this.doc));
     this.doc = JSON.parse(v) as ScreenModel;
     this.sel.clear();
@@ -1076,7 +1261,7 @@ class ScreenEditor implements EditorInstance {
   }
   revisionOf(): number { return this.revision; }
   discard(): void { void this.ctx.project.draft(this.draftPath(), null).catch(() => {}); }
-  dispose(): void { this.closeContextMenu(); window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); window.removeEventListener('viz-faceplate-saved', this.onFaceplateSaved); this.offDrop?.(); this.offDrop = null; }
+  dispose(): void { this.closeContextMenu(); document.removeEventListener('keydown', this.onKey); window.removeEventListener('mousemove', this.onMove); window.removeEventListener('mouseup', this.onUp); window.removeEventListener('viz-faceplate-saved', this.onFaceplateSaved); this.offDrop?.(); this.offDrop = null; }
 
   properties(): { tabs?: Array<{ id: string; title: string }>; sections: Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> } {
     // слева — разделы свойств текущего выделения (экран или конкретный объект), как в TIA Portal
@@ -1906,6 +2091,7 @@ class FaceplateEditor extends ScreenEditor {
     this.base = f?.version ?? null;
     this.revision = dirty ? 1 : 0;
     window.addEventListener('viz-faceplate-saved', this.onFaceplateSaved);
+    document.addEventListener('keydown', this.onKey); // горячие клавиши работают и в редакторе типа
     this.applyType();
     this.lastTypeJson = JSON.stringify(this.typeDoc);
     this.ctx.setDirty(dirty);
@@ -1932,7 +2118,8 @@ class FaceplateEditor extends ScreenEditor {
   protected override changed(): void {
     this.syncType();
     const json = JSON.stringify(this.typeDoc);
-    if (this.lastTypeJson && json !== this.lastTypeJson) {
+    // во время серии сдвигов стрелками снимок уже сделан в undoSnapshot(), промежуточные не нужны
+    if (this.lastTypeJson && json !== this.lastTypeJson && !this.nudging) {
       this.typeUndo.push(this.lastTypeJson);
       if (this.typeUndo.length > 100) this.typeUndo.shift();
       this.typeRedo = [];
@@ -1942,11 +2129,19 @@ class FaceplateEditor extends ScreenEditor {
     super.changed();
   }
   private restoreType(json: string): void {
+    this.nudgeMark = null;
     this.typeDoc = JSON.parse(json) as FaceplateType;
     this.applyType();
     this.lastTypeJson = json;
     this.revision++;
     this.changed();
+  }
+  /** Отмена в редакторе типа хранится в typeUndo, а не в базовом undoStack. */
+  protected override undoSnapshot(): void {
+    if (!this.lastTypeJson) return;
+    this.typeUndo.push(this.lastTypeJson);
+    if (this.typeUndo.length > 100) this.typeUndo.shift();
+    this.typeRedo = [];
   }
   override undo(): void {
     const s = this.typeUndo.pop();
