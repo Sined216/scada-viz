@@ -50,9 +50,22 @@ describe('анимации объекта в редакторе', { concurrency:
     const row = (title: string) => page.locator(`#props-body label.viz-row:has(> span:text-is("${title}"))`);
     const field = (title: string) => row(title).locator('input');
     const kind = (title: string) => row(title).locator('select');
-    const setBound = async (title: string, value: string): Promise<void> => {
-      await field(title).fill(value);
-      await field(title).blur();
+    // диапазоны — таблица: строки диапазонов и «Иначе», столбцы — свойства и «Мерцание»
+    const tbl = '#props-body table.viz-anim-table';
+    let colCache: string[] = [];
+    const heads = async (): Promise<string[]> => {
+      colCache = (await page.locator(`${tbl} thead th`).allInnerTexts()).map((t) => t.trim());
+      return colCache;
+    };
+    const cell = (rowIdx: number, title: string) => {
+      const i = colCache.indexOf(title);
+      assert.ok(i >= 0, `нет столбца «${title}»: ${colCache.join(', ')}`);
+      return page.locator(`${tbl} tbody tr`).nth(rowIdx).locator('td').nth(i);
+    };
+    const setNum = async (rowIdx: number, title: string, value: string): Promise<void> => {
+      const inp = cell(rowIdx, title).locator('input').first();
+      await inp.fill(value);
+      await inp.blur();
     };
 
     // слева ровно две подвкладки: «Видимость» и «Анимация», по одному экземпляру
@@ -67,9 +80,10 @@ describe('анимации объекта в редакторе', { concurrency:
     await kind('Видимость').selectOption('ranges');
     await until('вид видимости ranges', () => visible()?.kind === 'ranges');
     await field('Тег').fill('Level');
-    await setBound('От', '10');
-    await setBound('До', '45');
-    await row('Видимо').locator('input[type=checkbox]').check();
+    assert.deepEqual(await heads(), ['От', 'До', 'Видимо', ''], 'шапка таблицы видимости');
+    await setNum(0, 'От', '10');
+    await setNum(0, 'До', '45');
+    await cell(0, 'Видимо').locator('input[type=checkbox]').check();
     await until('видимость в диапазоне', () => visible().ranges[0].set === true);
     await row('Иначе').locator('input[type=checkbox]').check();
     await page.click('#props-body .viz-add-action');
@@ -96,25 +110,33 @@ describe('анимации объекта в редакторе', { concurrency:
     await kind('Анимация').selectOption('ranges');
     await until('вид анимации ranges', () => animation()?.kind === 'ranges');
     await field('Тег').fill('Level');
-    await setBound('До', '49');
-    await row('Фон').nth(0).locator('input[type=checkbox]').check();
+    const hs = await heads();
+    assert.equal(hs[0], 'Диапазон', 'первый столбец — диапазон «от–до»');
+    assert.ok(hs.includes('Фон'), `столбец «Фон»: ${hs.join(', ')}`);
+    assert.equal(hs[hs.length - 2], 'Мерцание', 'столбец мерцания');
+    assert.equal(hs[hs.length - 1], '', 'столбец удаления строки');
+    // первое поле строки — «от», второе — «до»
+    await page.locator(`${tbl} tbody tr`).nth(0).locator('td').first().locator('input').nth(1).fill('49');
+    await page.locator(`${tbl} tbody tr`).nth(0).locator('td').first().locator('input').nth(1).blur();
+    await until('верхняя граница первой строки', () => animation().rows[0].to === 49);
+    await cell(0, 'Фон').locator('input[type=checkbox]').check();
     await until('фон первой строки', () => animation().rows[0].set?.fill !== undefined);
-    await row('Фон').nth(0).locator('.viz-cval').fill('#2ecc71');
-    await row('Фон').nth(0).locator('.viz-cval').blur();
-    await row('Мерцание').nth(0).locator('input[type=checkbox]').check();
+    await cell(0, 'Фон').locator('.viz-cval').fill('#2ecc71');
+    await cell(0, 'Фон').locator('.viz-cval').blur();
+    await cell(0, 'Мерцание').locator('input[type=checkbox]').check();
     await until('цвет и мерцание первой строки', () => animation().rows[0].set?.fill === '#2ecc71' && animation().rows[0].flash === true);
     await page.click('#props-body .viz-add-action');
     await until('второй диапазон анимации', () => animation()?.rows?.length === 2);
-    await row('Фон').nth(1).locator('input[type=checkbox]').check();
+    await cell(1, 'Фон').locator('input[type=checkbox]').check();
     await until('фон второй строки', () => animation().rows[1].set?.fill !== undefined);
-    await row('Фон').nth(1).locator('.viz-cval').fill('#e74c3c');
-    await row('Фон').nth(1).locator('.viz-cval').blur();
+    await cell(1, 'Фон').locator('.viz-cval').fill('#e74c3c');
+    await cell(1, 'Фон').locator('.viz-cval').blur();
     await until('цвет второй строки', () => animation().rows[1].set?.fill === '#e74c3c');
-    // «Иначе» — третья строка «Фон» (после двух диапазонов)
-    await row('Фон').nth(2).locator('input[type=checkbox]').check();
+    // «Иначе» — третья строка таблицы (после двух диапазонов)
+    await cell(2, 'Фон').locator('input[type=checkbox]').check();
     await until('фон ветки иначе', () => animation().otherwise?.set?.fill !== undefined);
-    await row('Фон').nth(2).locator('.viz-cval').fill('#333333');
-    await row('Фон').nth(2).locator('.viz-cval').blur();
+    await cell(2, 'Фон').locator('.viz-cval').fill('#333333');
+    await cell(2, 'Фон').locator('.viz-cval').blur();
     await until('цвет ветки иначе', () => animation().otherwise?.set?.fill === '#333333');
     assert.deepEqual(animation(), {
       kind: 'ranges', source: 'Level',

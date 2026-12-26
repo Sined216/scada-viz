@@ -177,6 +177,18 @@ function injectStyles(): void {
   .viz-props .viz-color{display:flex;align-items:center;gap:4px;min-width:0;height:22px;width:150px;max-width:100%}
   .viz-props .viz-color input.viz-cval{flex:1;min-width:0;font-family:var(--font-mono,monospace)}
   .viz-props .viz-pair-i{display:flex;gap:4px;min-width:0}
+  .viz-anim-wrap{overflow-x:auto;margin:3px 0}
+  .viz-props .viz-anim-table{width:100%;border-collapse:collapse;font-size:12px;color:var(--mute,#A7B8C7)}
+  .viz-props .viz-anim-table th{position:sticky;top:0;z-index:1;background:var(--panel,#172431);font-weight:600;font-size:11px;text-align:left;padding:2px 4px;border-bottom:1px solid var(--line,#293C4D);white-space:nowrap;text-transform:none;letter-spacing:0}
+  .viz-props .viz-anim-table td{padding:2px 4px;border-bottom:1px solid var(--line,#293C4D);vertical-align:middle}
+  .viz-props .viz-anim-table td.viz-center{text-align:center}
+  .viz-props .viz-anim-table td.viz-range{white-space:nowrap;color:var(--text,#E2EAF1)}
+  .viz-props .viz-anim-table input.viz-num{width:52px;flex:none;text-align:left}
+  .viz-props .viz-anim-table .viz-anim-cell{display:flex;align-items:center;gap:3px;min-width:0;height:22px}
+  .viz-props .viz-anim-table .viz-color{width:170px}
+  .viz-props .viz-anim-table .viz-color input.viz-cval{min-width:92px;font-size:11px;padding:0 3px}
+  .viz-props .viz-anim-table input{font-size:11px}
+  .viz-props .viz-anim-table td.viz-mute-cell{color:var(--mute,#A7B8C7);font-style:italic}
   .viz-props .viz-val{color:var(--text,#E2EAF1)}
   .viz-layers{display:flex;flex-direction:column;gap:6px;height:100%;min-height:0;padding:6px;box-sizing:border-box}
   .viz-layers-list{flex:1;min-height:0;overflow:auto;padding:0}
@@ -1458,15 +1470,20 @@ class ScreenEditor implements EditorInstance {
       body = html`${source}<div class="viz-props mute">Объект виден, пока значение тега не равно 0.</div>`;
     } else if (d?.kind === 'ranges') {
       const rows = (d.ranges ?? []).map((r, i) => html`
-        <div class="viz-tgroup-title">Диапазон ${i + 1} <button class="viz-del-action" title="Удалить диапазон" @click=${() => this.removeVisibleRange(o, i)}>×</button></div>
-        <label class="viz-row"><span>От</span><input type="number" .value=${r.from === undefined ? '' : String(r.from)}
-          @change=${(e: Event) => this.setVisibleBound(o, i, 'from', (e.target as HTMLInputElement).value)}></label>
-        <label class="viz-row"><span>До</span><input type="number" .value=${r.to === undefined ? '' : String(r.to)}
-          @change=${(e: Event) => this.setVisibleBound(o, i, 'to', (e.target as HTMLInputElement).value)}></label>
-        <label class="viz-row" title="Видимость объекта в этом диапазоне"><span>Видимо</span>
-          <input type="checkbox" ?checked=${r.set !== false} @change=${(e: Event) => this.setVisibleRange(o, i, (e.target as HTMLInputElement).checked)}></label>`);
+        <tr>
+          <td><input type="number" class="viz-num" title="От" placeholder="от" .value=${r.from === undefined ? '' : String(r.from)}
+            @change=${(e: Event) => this.setVisibleBound(o, i, 'from', (e.target as HTMLInputElement).value)}></td>
+          <td><input type="number" class="viz-num" title="До" placeholder="до" .value=${r.to === undefined ? '' : String(r.to)}
+            @change=${(e: Event) => this.setVisibleBound(o, i, 'to', (e.target as HTMLInputElement).value)}></td>
+          <td class="viz-center"><input type="checkbox" title="Видимость объекта в этом диапазоне" ?checked=${r.set !== false}
+            @change=${(e: Event) => this.setVisibleRange(o, i, (e.target as HTMLInputElement).checked)}></td>
+          <td><button class="viz-del-action" title="Удалить диапазон" @click=${() => this.removeVisibleRange(o, i)}>×</button></td>
+        </tr>`);
       body = html`${source}
-        ${rows.length ? rows : html`<div class="viz-props mute">Диапазоны не заданы</div>`}
+        <div class="viz-anim-wrap"><table class="viz-anim-table">
+          <thead><tr><th>От</th><th>До</th><th title="Видимость объекта в диапазоне">Видимо</th><th></th></tr></thead>
+          <tbody>${rows.length ? rows : html`<tr><td colspan="4" class="viz-mute-cell">Диапазоны не заданы</td></tr>`}</tbody>
+        </table></div>
         <label class="viz-row" title="Видимость объекта, если ни один диапазон не совпал"><span>Иначе</span>
           <input type="checkbox" ?checked=${d.default !== false} @change=${(e: Event) => this.setVisibleDefault(o, (e.target as HTMLInputElement).checked)}></label>
         <button class="viz-add-action" @click=${() => this.addVisibleRange(o)}>Добавить диапазон</button>`;
@@ -1505,23 +1522,33 @@ class ScreenEditor implements EditorInstance {
         <div class="viz-props mute">Значение свойства равно значению тега.</div>`;
     } else if (a?.kind === 'ranges') {
       const rows = (a.rows ?? []).map((r, i) => html`
-        <div class="viz-tgroup-title">Диапазон ${i + 1} <button class="viz-del-action" title="Удалить диапазон" @click=${() => this.removeAnimRow(o, i)}>×</button></div>
-        <label class="viz-row"><span>От</span><input type="number" .value=${r.from === undefined ? '' : String(r.from)}
-          @change=${(e: Event) => this.setAnimRowBound(o, i, 'from', (e.target as HTMLInputElement).value)}></label>
-        <label class="viz-row"><span>До</span><input type="number" .value=${r.to === undefined ? '' : String(r.to)}
-          @change=${(e: Event) => this.setAnimRowBound(o, i, 'to', (e.target as HTMLInputElement).value)}></label>
-        ${cols.map((c) => this.animCell(c, r.set?.[c.key],
-          (v) => this.setAnimCell(o, i, c.key, v), () => this.clearAnimCell(o, i, c.key)))}
-        <label class="viz-row" title="Объект мигает в этом диапазоне"><span>Мерцание</span>
-          <input type="checkbox" ?checked=${r.flash === true} @change=${(e: Event) => this.setAnimRowFlash(o, i, (e.target as HTMLInputElement).checked)}></label>`);
+        <tr>
+          <td class="viz-range">
+            <input type="number" class="viz-num" title="От" placeholder="от" .value=${r.from === undefined ? '' : String(r.from)}
+              @change=${(e: Event) => this.setAnimRowBound(o, i, 'from', (e.target as HTMLInputElement).value)}>
+            <input type="number" class="viz-num" title="До" placeholder="до" .value=${r.to === undefined ? '' : String(r.to)}
+              @change=${(e: Event) => this.setAnimRowBound(o, i, 'to', (e.target as HTMLInputElement).value)}></td>
+          ${cols.map((c) => html`<td>${this.animCell(c, r.set?.[c.key],
+            (v) => this.setAnimCell(o, i, c.key, v), () => this.clearAnimCell(o, i, c.key))}</td>`)}
+          <td class="viz-center"><input type="checkbox" title="Объект мигает в этом диапазоне" ?checked=${r.flash === true}
+            @change=${(e: Event) => this.setAnimRowFlash(o, i, (e.target as HTMLInputElement).checked)}></td>
+          <td><button class="viz-del-action" title="Удалить диапазон" @click=${() => this.removeAnimRow(o, i)}>×</button></td>
+        </tr>`);
+      const elseRow = html`
+        <tr>
+          <td class="viz-range" title="Значения свойств, если ни один диапазон не совпал">Иначе</td>
+          ${cols.map((c) => html`<td>${this.animCell(c, a.otherwise?.set?.[c.key],
+            (v) => this.setAnimOtherwise(o, c.key, v), () => this.clearAnimOtherwise(o, c.key))}</td>`)}
+          <td class="viz-center"><input type="checkbox" title="Объект мигает, если ни один диапазон не совпал" ?checked=${a.otherwise?.flash === true}
+            @change=${(e: Event) => this.setAnimOtherwiseFlash(o, (e.target as HTMLInputElement).checked)}></td>
+          <td></td>
+        </tr>`;
       body = html`
         ${this.animSourceField(o)}
-        ${rows.length ? rows : html`<div class="viz-props mute">Диапазоны не заданы</div>`}
-        <div class="viz-tgroup-title">Иначе</div>
-        ${cols.map((c) => this.animCell(c, a.otherwise?.set?.[c.key],
-          (v) => this.setAnimOtherwise(o, c.key, v), () => this.clearAnimOtherwise(o, c.key)))}
-        <label class="viz-row" title="Объект мигает, если ни один диапазон не совпал"><span>Мерцание</span>
-          <input type="checkbox" ?checked=${a.otherwise?.flash === true} @change=${(e: Event) => this.setAnimOtherwiseFlash(o, (e.target as HTMLInputElement).checked)}></label>
+        <div class="viz-anim-wrap"><table class="viz-anim-table">
+          <thead><tr><th>Диапазон</th>${cols.map((c) => html`<th title=${`Свойство «${c.label}»`}>${c.label}</th>`)}<th title="Мерцание объекта">Мерцание</th><th></th></tr></thead>
+          <tbody>${rows.length ? rows : html`<tr><td colspan=${cols.length + 3} class="viz-mute-cell">Диапазоны не заданы</td></tr>`}${elseRow}</tbody>
+        </table></div>
         <button class="viz-add-action" @click=${() => this.addAnimRow(o)}>Добавить диапазон</button>`;
     } else if (a?.kind === 'expression') {
       const list = a.expressions ?? [];
@@ -1571,8 +1598,8 @@ class ScreenEditor implements EditorInstance {
         .value=${o.animation?.source ?? ''} @input=${(e: Event) => this.setAnimSource(o, (e.target as HTMLInputElement).value)}></label>`;
   }
   /**
-   * Ячейка свойства в строке анимации: флажок включает изменение свойства, рядом — контрол значения.
-   * Без флажка свойство в этом диапазоне не меняется.
+   * Ячейка свойства в строке таблицы анимации: флажок включает изменение свойства, рядом — контрол
+   * значения. Без флажка свойство в этом диапазоне не меняется; подпись — в шапке столбца.
    */
   private animCell(col: { key: string; label: string; spec: PropSpec }, raw: unknown, set: (v: unknown) => void, clear: () => void): TemplateResult {
     const on = raw !== undefined;
@@ -1580,9 +1607,10 @@ class ScreenEditor implements EditorInstance {
     if (on) {
       if (col.spec.kind === 'color') {
         const v = raw === null ? '' : String(raw);
+        const text = /^#[0-9a-f]{3,6}$/i.test(v) ? v : (hexToRgb(v) ?? v);
         ctl = html`<span class="viz-color">
           <input type="color" .value=${pickerColor(v || '#808080')} @input=${(e: Event) => set((e.target as HTMLInputElement).value)}>
-          <input class="viz-cval" .value=${hexToRgb(v) ?? v} @change=${(e: Event) => {
+          <input class="viz-cval" .value=${text} @change=${(e: Event) => {
             const input = e.target as HTMLInputElement;
             const parsed = parseColorInput(input.value);
             if (parsed === null) { input.value = v; return; }
@@ -1598,11 +1626,10 @@ class ScreenEditor implements EditorInstance {
     }
     const spec = col.spec;
     const def: unknown = spec.kind === 'color' ? '#808080' : spec.kind === 'number' ? 0 : spec.kind === 'check' ? false : '';
-    return html`<label class="viz-row" title=${`Свойство «${col.label}»: флажок включает изменение в этом диапазоне`}><span>${col.label}</span>
-      <span class="viz-anim-cell">
-        <input type="checkbox" title=${`Менять «${col.label}»`} ?checked=${on}
+    return html`<span class="viz-anim-cell">
+        <input type="checkbox" title=${`Менять «${col.label}» в этом диапазоне`} ?checked=${on}
           @change=${(e: Event) => { if ((e.target as HTMLInputElement).checked) set(def); else clear(); }}>
-        ${ctl}</span></label>`;
+        ${ctl}</span>`;
   }
   /** Правка animation с записью в стек отмены. */
   private animEdit(o: ScreenObject, fn: (a: Animation) => void): void {
