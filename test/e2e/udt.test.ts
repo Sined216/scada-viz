@@ -257,6 +257,22 @@ describe('viz: редактор типа faceplate — пример значен
       // вложенный экземпляр: список привязок — переменные его типа, в селекте — привязанная переменная внешнего типа
       await pick('nest');
       assert.equal(await selectValue('rValue (Real)'), 'spdVal', 'селект переменной вложенного экземпляра показывает привязку к переменной внешнего типа');
+      // issue #5: props.source перенесён в bindings при загрузке типа — виден в «Привязках свойств» и в поле «Тег»
+      await pick('cnt');
+      assert.equal(await selectValue('props.source'), 'drv.aTemps[0]', 'привязка из props.source видна в «Привязках свойств»');
+      await page.click('#props-tabs [data-ptab=props]');
+      await page.waitForSelector('#props-tabs .st', { timeout: 5000 });
+      await page.locator('#props .pnav .pn:has-text("Внешний вид")').first().click({ timeout: 5000 });
+      const tagSel = await page.waitForFunction(() => {
+        const labels = [...document.querySelectorAll('#props-body label, #props label')];
+        const l = labels.find((x) => (x.textContent ?? '').trim().startsWith('Тег'));
+        const s = l?.querySelector('select') as HTMLSelectElement | null;
+        return s && s.value !== '' ? s.value : null;
+      }, undefined, { timeout: 5000 }).then((h) => h.jsonValue());
+      assert.equal(tagSel, 'drv.aTemps[0]', 'поле «Тег» в свойствах типа — селект переменных типа с тем же значением');
+      await page.locator('#props-body label, #props label').filter({ hasText: 'Тег' }).first().locator('select').selectOption('spdVal');
+      await page.click('#props-tabs [data-ptab=iface]');
+      assert.equal(await selectValue('props.source'), 'spdVal', 'выбор в «Тег» меняет ту же привязку, что видна в «Привязках свойств»');
     } finally { await ctx.close(); }
   });
 });

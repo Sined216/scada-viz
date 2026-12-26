@@ -2,7 +2,7 @@
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type DialogAnswer, type DialogSpec, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
-import { objectEvents, setObjectLevel, typeOf, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
+import { objectEvents, setObjectLevel, typeOf, type PropSpec, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, renameVarRefs, validateFaceplate } from './validate.js';
 import { fieldLeaves, refRoot, sampleUdt, type ScadaTypeDoc } from './udt.js';
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
@@ -1233,6 +1233,9 @@ class ScreenEditor implements EditorInstance {
     for (const [g, list] of grouped) {
       const body = list.map((s) => {
         const cur = props[s.key];
+        // наследник может заменить поле свойства своим контролом (в типе faceplate «Тег» — выбор переменной типа)
+        const custom = this.customPropField(s, cur);
+        if (custom) return custom;
         if (s.kind === 'color') return colorField(s.label, cur, '#808080', (v) => this.setProp(props, s.key, v), s.hint);
         if (s.kind === 'number') return numField(s.label, cur ?? s.def ?? 0, (n) => this.setProp(props, s.key, Number.isFinite(n) ? n : 0), { min: s.min, max: s.max, step: s.step ?? 1, hint: s.hint });
         if (s.kind === 'check') {
@@ -1253,6 +1256,8 @@ class ScreenEditor implements EditorInstance {
     }
     render(html`<div class="viz-props">${blocks}</div>`, el);
   }
+  /** Особое поле свойства в панели «Свойства»; null — обычное поле по описанию свойства. */
+  protected customPropField(_s: PropSpec, _cur: unknown): TemplateResult | null { return null; }
   private renderMulti(el: HTMLElement): void {
     const objs = [...this.sel].sort((a, b) => a - b).map((i) => this.doc.objects[i]).filter((o): o is ScreenObject => !!o);
     const shift = (axis: 'x' | 'y', n: number): void => {
@@ -1415,6 +1420,22 @@ class ScreenEditor implements EditorInstance {
 
 
 /** Редактор типа faceplate: тот же холст, палитра, инспектор, слои и выравнивание, что у обычного окна. */
+/** Привязка источника в документе типа: props.source прежних версий → bindings['props.source'] (одно хранилище). */
+function migrateTypeSourceBindings(doc: FaceplateType): boolean {
+  let changed = false;
+  for (const o of doc.objects ?? []) {
+    const src = o.props?.source;
+    if (typeof src !== 'string' || !src) continue;
+    if (o.bindings?.['props.source'] === undefined && o.bindings?.source === undefined) {
+      (o.bindings ??= {})['props.source'] = src;
+      changed = true;
+    }
+    delete o.props!.source;
+    changed = true;
+  }
+  return changed;
+}
+
 class FaceplateEditor extends ScreenEditor {
   private typeDoc: FaceplateType = emptyType('');
   private scadaTypes: string[] = [];
@@ -1463,6 +1484,8 @@ class FaceplateEditor extends ScreenEditor {
     this.typeDoc = raw;
     this.typeDoc.variables ??= [];
     this.typeDoc.events ??= [];
+    // одно хранилище привязки источника: props.source прежних версий переносим в bindings['props.source']
+    if (migrateTypeSourceBindings(this.typeDoc)) dirty = true;
     this.base = f?.version ?? null;
     this.revision = dirty ? 1 : 0;
     window.addEventListener('viz-faceplate-saved', this.onFaceplateSaved);
@@ -1615,6 +1638,8 @@ class FaceplateEditor extends ScreenEditor {
       else if (o.bindings) delete o.bindings[property];
       // ключ-синоним («source» вместо «props.source») убираем: привязка хранится в одном виде
       if (alias && o.bindings && o.bindings[alias] !== undefined) delete o.bindings[alias];
+      // то же значение могло лежать в props.<свойство> (поле «Тег» вкладки «Свойства») — одно хранилище
+      if (alias && o.props && o.props[alias] !== undefined) delete o.props[alias];
     });
   }
   /** Варианты привязки: переменные и поля их UDT-типов (ao, ao.rValue, ao.Speed.iMode, ao.aTemps). */
@@ -1683,6 +1708,20 @@ class FaceplateEditor extends ScreenEditor {
     this.commit(() => { (this.typeDoc.events ?? []).splice(i, 1); });
   }
   /** Подвкладка «Интерфейс» типа: переменные и привязки свойств выбранного объекта. */
+  /** В типе faceplate «Тег» (source) — выбор переменной типа; хранится в bindings['props.source'], как и строка «Привязки свойств». */
+  protected override customPropField(s: PropSpec, cur: unknown): TemplateResult | null {
+    if (s.key !== 'source') return null;
+    const o = this.doc.objects[this.primary];
+    if (!o) return null;
+    const v = String(o.bindings?.['props.source'] ?? o.bindings?.source ?? cur ?? '');
+    const opts = this.varRefOptions();
+    if (v && !opts.some((x) => x.value === v)) opts.unshift({ value: v, label: v });
+    return html`<label class="viz-row" title=${s.hint ?? ''}><span>${s.label}</span>
+      <select @change=${(e: Event) => this.setTypeBinding('props.source', (e.target as HTMLSelectElement).value, 'source')}>
+        <option value="" ?selected=${v === ''}>— нет —</option>
+        ${opts.map((x) => html`<option value=${x.value} ?selected=${v === x.value}>${x.label}</option>`)}
+      </select></label>`;
+  }
   private renderTypeInterface(el: HTMLElement): void {
     const o = this.doc.objects[this.primary];
     render(html`<div style="display:flex;flex-direction:column;gap:4px">
@@ -1710,8 +1749,8 @@ class FaceplateEditor extends ScreenEditor {
                 .map((d) => ({ key: `props.${d.key}`, alias: d.key, label: `props.${d.key}` }));
           if (!rows.length) return html`<div class="viz-props mute">${nested ? 'У типа экземпляра нет переменных' : 'У объекта нет привязываемых свойств'}</div>`;
           return rows.map(({ key, alias, label }) => {
-            // движок принимает и «props.source», и «source»: показываем заданное в любом виде
-            const cur = String(o.bindings?.[key] ?? (alias ? o.bindings?.[alias] : undefined) ?? '');
+            // движок принимает и «props.source», и «source», и props.source: показываем заданное в любом виде
+            const cur = String(o.bindings?.[key] ?? (alias ? o.bindings?.[alias] : undefined) ?? (alias === 'source' ? o.props?.source : undefined) ?? '');
             const opts = this.varRefOptions();
             // значение привязки, которого нет среди полей (устаревшая ссылка), показываем отдельной опцией, чтобы не терялось
             if (cur && !opts.some((x) => x.value === cur)) opts.unshift({ value: cur, label: cur });
