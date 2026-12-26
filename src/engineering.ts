@@ -2,7 +2,7 @@
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type DialogAnswer, type DialogSpec, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
-import { migrateHotspots, objectEvents, setObjectLevel, typeOf, type Action, type PropSpec, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
+import { migrateHotspots, objectEvents, setObjectLevel, typeOf, type Action, type Dynamics, type PropSpec, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, renameVarRefs, validateFaceplate } from './validate.js';
 import { fieldLeaves, refRoot, sampleUdt, type ScadaTypeDoc } from './udt.js';
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
@@ -1106,7 +1106,7 @@ class ScreenEditor implements EditorInstance {
       const kinds = objectEvents(o.type);
       if (kinds.length) secs.push(...kinds.map((k) => ({ id: `ev:${k.id}`, title: k.title, tab: 'events', render: (el: HTMLElement) => this.renderEventActions(el, o, k.id) })));
       else secs.push({ id: 'ev', title: 'События', tab: 'events', render: (el: HTMLElement) => this.renderEmptyTab(el) });
-      secs.push(empty('anim'), empty('texts'));
+      secs.push(...this.animSections(o), empty('texts'));
       return { tabs: OBJ_TABS, sections: secs };
     }
     return { tabs: OBJ_TABS, sections: [
@@ -1432,7 +1432,131 @@ class ScreenEditor implements EditorInstance {
       ${rows.length ? group('look:bind', 'Привязки переменных', rows, 'viz-tgroup-title') : html`<div class="viz-props mute">У типа нет переменных</div>`}
     </div>`, el);
   }
-  /** Подвкладка без содержимого (как «Анимации» и «Тексты» в портале, пока не поддержаны моделью). */
+  /**
+   * Подвкладка «Анимации» (dynamics модели): слева — свойства объекта, справа — как значение тега или
+   * выражение управляет выбранным свойством. У экземпляра faceplate своих свойств нет — анимируются
+   * объекты внутри типа.
+   */
+  protected animSections(o: ScreenObject | null): Array<{ id: string; title: string; tab?: string; render(el: HTMLElement): void }> {
+    const empty = [{ id: 'anim', title: 'Анимации', tab: 'anim', render: (el: HTMLElement) => this.renderEmptyTab(el) }];
+    if (!o) return empty;
+    const props = this.animProps(o);
+    if (!props.length) return empty;
+    return props.map((p) => ({ id: `anim:${p.key}`, title: p.label, tab: 'anim', render: (el: HTMLElement) => this.renderAnimation(el, o, p.key) }));
+  }
+  /** Свойства объекта, которыми можно управлять из dynamics: «Видимость» и свойства его типа. */
+  private animProps(o: ScreenObject): Array<{ key: string; label: string; spec: PropSpec }> {
+    const spec = typeOf(o.type)?.props ?? [];
+    const out: Array<{ key: string; label: string; spec: PropSpec }> = [
+      { key: 'visible', label: 'Видимость', spec: { key: 'visible', label: 'Видимость', kind: 'check' } },
+      ...spec.map((s) => ({ key: s.key, label: s.label, spec: s })),
+    ];
+    for (const key of Object.keys(o.dynamics ?? {})) if (!out.some((p) => p.key === key)) out.push({ key, label: key, spec: { key, label: key, kind: 'text' } });
+    return out;
+  }
+  private renderAnimation(el: HTMLElement, o: ScreenObject, key: string): void {
+    const p = this.animProps(o).find((x) => x.key === key);
+    const kind = p?.spec.kind ?? 'text';
+    const d = o.dynamics?.[key];
+    const cur = d?.kind ?? '';
+    const source = (hint: string): TemplateResult => html`
+      <label class="viz-row"><span>Тег</span><input placeholder="Тег или переменная типа" title=${hint} .value=${d?.source ?? ''}
+        @input=${(e: Event) => this.setAnimationSource(o, key, (e.target as HTMLInputElement).value)}></label>`;
+    let body: TemplateResult | typeof nothing = nothing;
+    if (d?.kind === 'tag') {
+      body = html`${source('Свойство получает значение тега')}
+        <div class="viz-props mute">Значение свойства равно значению тега.</div>`;
+    } else if (d?.kind === 'ranges') {
+      const compare = kind === 'number' ? 'number' : kind === 'check' ? 'check' : 'text';
+      const rows = (d.ranges ?? []).map((r, i) => html`
+        <div class="viz-tgroup-title">Значение ${i + 1} <button class="viz-del-action" title="Удалить значение" @click=${() => this.removeAnimRange(o, key, i)}>×</button></div>
+        ${this.animValueField('Если тег равен', compare, r.value, (v) => this.setAnimRange(o, key, i, 'value', v))}
+        ${this.animValueField('Свойство', kind, r.set, (v) => this.setAnimRange(o, key, i, 'set', v))}`);
+      body = html`${source('Тег, значение которого сравнивается с таблицей')}
+        ${rows.length ? rows : html`<div class="viz-props mute">Значения не заданы</div>`}
+        ${this.animValueField('Иначе', kind, d.default, (v) => this.setAnimDefault(o, key, v), 'Значение свойства, если ни одно из значений таблицы не совпало')}
+        <button class="viz-add-action" @click=${() => this.addAnimRange(o, key)}>Добавить значение</button>`;
+    } else if (d?.kind === 'expression') {
+      body = html`
+        <label class="viz-row"><span>Выражение</span>
+          <input placeholder=${'{Тег} >= 45 ? "#e74c3c" : "#2ecc71"'} title="Синтаксис evalBindingExpression: {Тег}, сравнения, логика, ? :"
+            .value=${d.source} @input=${(e: Event) => this.setAnimationSource(o, key, (e.target as HTMLInputElement).value)}></label>
+        <div class="viz-props mute">Результат выражения подставляется в свойство «${p?.label ?? key}».</div>`;
+    }
+    render(html`<div class="viz-props">
+      <label class="viz-row" title="Как значение тега или выражение управляет свойством"><span>Анимация</span>
+        <select @change=${(e: Event) => this.setAnimationKind(o, key, (e.target as HTMLSelectElement).value as '' | Dynamics['kind'])}>
+          <option value="" ?selected=${cur === ''}>Нет</option>
+          <option value="tag" ?selected=${cur === 'tag'}>Значение тега</option>
+          <option value="ranges" ?selected=${cur === 'ranges'}>Диапазоны значений</option>
+          <option value="expression" ?selected=${cur === 'expression'}>Выражение</option>
+        </select></label>
+      ${body}
+    </div>`, el);
+  }
+  /** Поле значения свойства для анимации: контрол по виду свойства (цвет, число, флажок, строка). */
+  private animValueField(label: string, kind: PropSpec['kind'] | 'text', raw: unknown, set: (v: unknown) => void, hint?: string): TemplateResult {
+    if (kind === 'color') return colorField(label, raw, '#808080', (v) => set(v), hint);
+    if (kind === 'number') return numField(label, raw, (n) => set(Number.isFinite(n) ? n : 0), { step: 1, hint });
+    if (kind === 'check') return html`<label class="viz-row" title=${hint ?? ''}><span>${label}</span>
+      <input type="checkbox" ?checked=${Boolean(raw)} @change=${(e: Event) => set((e.target as HTMLInputElement).checked)}></label>`;
+    return html`<label class="viz-row" title=${hint ?? ''}><span>${label}</span>
+      <input .value=${raw === undefined || raw === null ? '' : String(raw)} @input=${(e: Event) => set((e.target as HTMLInputElement).value)}></label>`;
+  }
+  private setAnimationKind(o: ScreenObject, key: string, kind: '' | Dynamics['kind']): void {
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    const dyn = (o.dynamics ??= {});
+    const prev = dyn[key];
+    if (!kind) {
+      delete dyn[key];
+      if (!Object.keys(dyn).length) delete o.dynamics;
+    } else if (kind === 'ranges') {
+      const spec = this.animProps(o).find((p) => p.key === key)?.spec;
+      const zero: unknown = spec?.kind === 'check' ? false : spec?.kind === 'number' ? 0 : '';
+      dyn[key] = { kind: 'ranges', source: prev?.source ?? '', ranges: prev?.ranges ?? [{ value: zero, set: zero }], default: prev?.default ?? zero };
+    } else {
+      dyn[key] = { kind, source: prev?.source ?? '' };
+    }
+    this.revision++; this.changed();
+  }
+  private setAnimationSource(o: ScreenObject, key: string, source: string): void {
+    const d = o.dynamics?.[key];
+    if (!d) return;
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    d.source = source.trim();
+    this.revision++; this.changed();
+  }
+  private addAnimRange(o: ScreenObject, key: string): void {
+    const d = o.dynamics?.[key];
+    if (d?.kind !== 'ranges') return;
+    const spec = this.animProps(o).find((p) => p.key === key)?.spec;
+    const zero: unknown = spec?.kind === 'check' ? false : spec?.kind === 'number' ? 0 : '';
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    (d.ranges ??= []).push({ value: zero, set: zero });
+    this.revision++; this.changed();
+  }
+  private removeAnimRange(o: ScreenObject, key: string, i: number): void {
+    const d = o.dynamics?.[key];
+    if (d?.kind !== 'ranges' || !d.ranges?.[i]) return;
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    d.ranges.splice(i, 1);
+    this.revision++; this.changed();
+  }
+  private setAnimRange(o: ScreenObject, key: string, i: number, part: 'value' | 'set', value: unknown): void {
+    const r = o.dynamics?.[key]?.ranges?.[i];
+    if (!r) return;
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    r[part] = value;
+    this.revision++; this.changed();
+  }
+  private setAnimDefault(o: ScreenObject, key: string, value: unknown): void {
+    const d = o.dynamics?.[key];
+    if (!d) return;
+    this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
+    d.default = value;
+    this.revision++; this.changed();
+  }
+  /** Подвкладка без содержимого (как «Тексты» в портале, пока не поддержана моделью). */
   protected renderEmptyTab(el: HTMLElement): void {
     render(html`<div class="viz-props mute">Нет данных</div>`, el);
   }
@@ -1889,7 +2013,7 @@ class FaceplateEditor extends ScreenEditor {
     return { tabs: FP_TABS, sections: [
       ...base,
       { id: 'faceplate', title: 'Переменные', tab: 'iface', render: (el: HTMLElement) => this.renderTypeInterface(el) },
-      { id: 'anim', title: 'Анимации', tab: 'anim', render: (el: HTMLElement) => this.renderEmptyTab(el) },
+      ...this.animSections(this.doc.objects[this.primary] ?? null),
       ...this.typeEventSections(),
       { id: 'texts', title: 'Тексты', tab: 'texts', render: (el: HTMLElement) => this.renderEmptyTab(el) },
     ] };

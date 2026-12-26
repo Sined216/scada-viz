@@ -1,7 +1,7 @@
 // Валидация faceplate v3: одно окно, внутренние переменные, привязки свойств, события интерфейса.
 // Ядро грузит раздел modules/viz без знания формата — проверка живёт в модуле.
 import type { FaceplateType, InstanceState, InternalVariable, ScreenModel, ScreenObject } from './model.js';
-import { objectEvents } from './model.js';
+import { objectEvents, typeOf } from './model.js';
 import { refRoot } from './udt.js';
 
 export interface ValidationIssue { path: string; message: string; level: 'error' | 'warning' }
@@ -31,8 +31,53 @@ export function validateScreen(screen: ScreenModel, path = 'screen'): Validation
   for (const o of screen.objects) {
     checkObjectLevel(o, path, issues);
     checkEventKinds(o, path, issues);
+    checkAnimations(o, path, issues);
   }
   return issues;
+}
+
+/**
+ * Анимации (dynamics): вид (tag | ranges | expression), непустой источник и известное свойство типа.
+ * В типе faceplate источник — внутренняя переменная типа (vars), абсолютные теги недопустимы.
+ */
+function checkAnimations(o: ScreenObject, path: string, issues: ValidationIssue[], vars?: Set<string>): void {
+  const dyn = o.dynamics;
+  if (dyn === undefined) return;
+  if (!dyn || typeof dyn !== 'object' || Array.isArray(dyn)) {
+    issues.push({ path, message: `объект «${o.name}»: поле dynamics должно быть объектом`, level: 'error' });
+    return;
+  }
+  const spec = typeOf(o.type)?.props ?? [];
+  const known = new Set(['visible', ...spec.map((s) => s.key)]);
+  for (const [key, d] of Object.entries(dyn)) {
+    if (!d || typeof d !== 'object' || !['tag', 'ranges', 'expression'].includes(d.kind)) {
+      issues.push({ path, message: `объект «${o.name}»: анимация свойства «${key}» — неизвестный вид (допустимо: tag, ranges, expression)`, level: 'error' });
+      continue;
+    }
+    if (spec.length && !known.has(key)) {
+      issues.push({ path, message: `объект «${o.name}»: анимация свойства «${key}» не применяется — у типа ${o.type} нет такого свойства`, level: 'warning' });
+    }
+    if (d.kind === 'ranges' && d.ranges !== undefined && !Array.isArray(d.ranges)) {
+      issues.push({ path, message: `объект «${o.name}»: анимация свойства «${key}» — поле ranges должно быть массивом`, level: 'error' });
+    }
+    const src = typeof d.source === 'string' ? d.source.trim() : '';
+    if (!src) {
+      issues.push({ path, message: `объект «${o.name}»: анимация свойства «${key}» — не задан источник`, level: 'error' });
+      continue;
+    }
+    if (!vars || o.type.startsWith('faceplate:')) continue;
+    if (d.kind === 'tag') {
+      if (!src.startsWith('.') && !vars.has(refRoot(src))) {
+        issues.push({ path, message: `объект «${o.name}»: анимация свойства «${key}» — неизвестная переменная «${src}»`, level: 'error' });
+      }
+    } else if (d.kind === 'expression') {
+      for (const m of src.matchAll(/\{([\w.$]+(?:\[\d+\])*)\}/g)) {
+        if (!vars.has(refRoot(m[1]))) {
+          issues.push({ path, message: `объект «${o.name}»: анимация свойства «${key}» — неизвестная переменная «${m[1]}»`, level: 'error' });
+        }
+      }
+    }
+  }
 }
 
 /** События объекта — только те, что даёт движок у его типа (у кнопки: click, press, release). */
@@ -77,6 +122,7 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
     byName.set(o.name, o);
     checkObjectLevel(o, path, issues);
     checkEventKinds(o, path, issues);
+    checkAnimations(o, path, issues, names);
     for (const variable of Object.values(o.bindings ?? {})) {
       if (!names.has(refRoot(variable))) issues.push({ path, message: `объект «${o.name}»: неизвестная переменная «${variable}»`, level: 'error' });
     }
