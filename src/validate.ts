@@ -22,6 +22,12 @@ export function validateScreen(screen: ScreenModel, path = 'screen'): Validation
   const issues: ValidationIssue[] = [];
   if (!screen || typeof screen !== 'object') return [{ path, message: 'экран пуст или не является объектом', level: 'error' }];
   if (!Array.isArray(screen.objects)) return [{ path, message: 'поле objects экрана должно быть массивом объектов', level: 'error' }];
+  if (screen.titleBar !== undefined && typeof screen.titleBar !== 'boolean') {
+    issues.push({ path, message: 'поле titleBar всплывающего окна должно быть true или false', level: 'error' });
+  }
+  if (screen.title !== undefined && typeof screen.title !== 'string') {
+    issues.push({ path, message: 'поле title всплывающего окна должно быть строкой', level: 'error' });
+  }
   for (const o of screen.objects) {
     checkObjectLevel(o, path, issues);
     checkEventKinds(o, path, issues);
@@ -80,7 +86,8 @@ export function validateFaceplate(value: unknown, path = 'faceplate'): Validatio
     }
     for (const [kind, list] of Object.entries(o.events ?? {})) {
       for (const ev of list ?? []) {
-        if (ev.tag && !ev.tag.startsWith('.') && !names.has(refRoot(ev.tag))) {
+        if (ev.action !== 'setTag' || !ev.tag) continue;
+        if (!ev.tag.startsWith('.') && !names.has(refRoot(ev.tag))) {
           issues.push({ path, message: `объект «${o.name}»: абсолютная запись «${ev.tag}» (${kind})`, level: 'error' });
         }
       }
@@ -148,10 +155,29 @@ export function validateSection(
     for (const i of validateFaceplate(item, path)) if (i.level === 'error') issues.push(i);
     if (item?.name && NAME.test(item.name)) types.set(item.name, item);
   }
+  const screenNames = new Set<string>();
+  const popupNames = new Set<string>();
+  for (const path of Object.keys(section)) {
+    if (path.startsWith('screens/') && path.endsWith('.json')) screenNames.add(path.slice('screens/'.length, -'.json'.length));
+    else if (path.startsWith('popups/') && path.endsWith('.json')) popupNames.add(path.slice('popups/'.length, -'.json'.length));
+  }
+  // экраны и всплывающие окна проверяются одинаково: тот же формат документа и те же экземпляры faceplate
   for (const [path, value] of Object.entries(section)) {
-    if (!path.startsWith('screens/') || !path.endsWith('.json')) continue;
+    if ((!path.startsWith('screens/') && !path.startsWith('popups/')) || !path.endsWith('.json')) continue;
     const screen = value as ScreenModel;
     for (const i of validateScreen(screen, path)) issues.push(i);
+    // действия событий: открытие экрана и открытие всплывающего окна ссылаются на существующие документы
+    for (const o of Array.isArray(screen?.objects) ? screen.objects : []) {
+      for (const list of Object.values(o.events ?? {})) {
+        for (const ev of list ?? []) {
+          if (ev.action === 'openScreen' && !screenNames.has(ev.screen)) {
+            issues.push({ path, message: `${path}: объект «${o.name}»: экран «${ev.screen}» для действия «Открыть окно» не найден`, level: 'warning' });
+          } else if (ev.action === 'openPopup' && !popupNames.has(ev.popup)) {
+            issues.push({ path, message: `${path}: объект «${o.name}»: всплывающее окно «${ev.popup}» для действия «Открыть всплывающее окно» не найдено`, level: 'warning' });
+          }
+        }
+      }
+    }
     for (const o of Array.isArray(screen?.objects) ? screen.objects : []) {
       if (!o.type.startsWith('faceplate:')) continue;
       const state = instanceState(o, types, tagDataType);
@@ -215,7 +241,7 @@ export function renameVarRefs(o: ScreenObject, oldName: string, newName: string)
   }
   for (const list of Object.values(o.events ?? {})) {
     for (const ev of list ?? []) {
-      if (!ev.tag) continue;
+      if (ev.action !== 'setTag' || !ev.tag) continue;
       const r = renameRef(ev.tag, oldName, newName);
       if (r !== null) { ev.tag = r; changed = true; }
     }

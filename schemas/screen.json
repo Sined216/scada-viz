@@ -9,6 +9,8 @@
     "height": { "type": "number", "minimum": 1 },
     "background": { "type": "string" },
     "gridColor": { "type": "string" },
+    "title": { "type": "string", "description": "Заголовок всплывающего окна (верхняя панель)." },
+    "titleBar": { "type": "boolean", "description": "Всплывающее окно: показывать верхнюю панель (перетаскивание и закрытие)." },
     "objects": {
       "type": "array",
       "items": {
@@ -42,36 +44,36 @@
           },
           "events": {
             "type": "object",
-            "description": "Действия событий кнопки (DOM-события движка): click — клик, press — нажатие, release — отпускание.",
+            "description": "Действия событий кнопки и невидимой кнопки (DOM-события движка): click — клик, press — нажатие, release — отпускание.",
             "properties": {
               "click": {
                 "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": ["action"],
-                  "properties": { "action": { "const": "setTag" }, "tag": { "type": "string" }, "value": {} }
-                }
+                "items": { "$ref": "#/definitions/action" }
               },
               "press": {
                 "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": ["action"],
-                  "properties": { "action": { "const": "setTag" }, "tag": { "type": "string" }, "value": {} }
-                }
+                "items": { "$ref": "#/definitions/action" }
               },
               "release": {
                 "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": ["action"],
-                  "properties": { "action": { "const": "setTag" }, "tag": { "type": "string" }, "value": {} }
-                }
+                "items": { "$ref": "#/definitions/action" }
               }
             }
           }
         }
       }
+    }
+  },
+  "definitions": {
+    "action": {
+      "type": "object",
+      "required": ["action"],
+      "oneOf": [
+        { "properties": { "action": { "const": "setTag" }, "tag": { "type": "string" }, "value": {} }, "required": ["tag"] },
+        { "properties": { "action": { "const": "openScreen" }, "screen": { "type": "string" } }, "required": ["screen"] },
+        { "properties": { "action": { "const": "openPopup" }, "popup": { "type": "string" } }, "required": ["popup"] },
+        { "properties": { "action": { "const": "closePopup" } } }
+      ]
     }
   }
 }

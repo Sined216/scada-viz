@@ -1,10 +1,24 @@
 // Общая модель экрана (формат v1) и каталог графических объектов.
 // Этот модуль владеет форматом экрана (provides: screen-format@1).
 
-export interface Action { action: 'setTag'; tag: string; value: unknown }
+/**
+ * Действие события объекта: запись тега, открытие экрана, открытие всплывающего окна,
+ * закрытие всплывающего окна (того, внутри которого нажата кнопка).
+ */
+export type Action =
+  | { action: 'setTag'; tag: string; value: unknown }
+  | { action: 'openScreen'; screen: string }
+  | { action: 'openPopup'; popup: string }
+  | { action: 'closePopup' };
 /** События объекта, которые даёт движок (DOM-события SVG-элемента): id → подпись как в TIA Portal. */
 export const OBJECT_EVENTS: Record<string, ReadonlyArray<{ id: string; title: string }>> = {
   'base:button': [
+    { id: 'click', title: 'Клик' },
+    { id: 'press', title: 'Нажатие' },
+    { id: 'release', title: 'Отпускание' },
+  ],
+  // невидимая кнопка (область наложения): те же события, что у кнопки
+  'base:hotspot': [
     { id: 'click', title: 'Клик' },
     { id: 'press', title: 'Нажатие' },
     { id: 'release', title: 'Отпускание' },
@@ -64,6 +78,10 @@ export interface ScreenModel {
   background?: string;
   /** Цвет точек сетки редактора (как в TIA Portal); нет поля — цвет темы. */
   gridColor?: string;
+  /** Всплывающее окно: заголовок верхней панели (нет поля — имя документа). */
+  title?: string;
+  /** Всплывающее окно: верхняя панель видна (перетаскивание и закрытие); нет поля — видна. */
+  titleBar?: boolean;
   objects: ScreenObject[];
 }
 
@@ -268,6 +286,8 @@ export const OBJECT_TYPES: ObjectType[] = [
       { key: 'stroke', label: 'Цвет', kind: 'color', group: 'Контур' },
       { key: 'strokeWidth', label: 'Толщина', kind: 'number', min: 0, max: 50, step: 1, def: 1, group: 'Контур' },
     ] },
+  // невидимая кнопка: в runtime прозрачная область с событиями кнопки, в редакторе — рамка и сетка точек
+  { type: 'base:hotspot', label: 'Невидимая кнопка', defaults: () => ({ name: 'hotspot1', type: 'base:hotspot', x: 40, y: 40, width: 120, height: 40, props: {} }), props: [] },
 ];
 /** Дополнительные типы объектов, которые регистрирует каталог faceplate. */
 let extraObjectTypes: ObjectType[] = [];

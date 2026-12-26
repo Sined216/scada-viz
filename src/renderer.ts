@@ -26,6 +26,20 @@ interface Ctx {
   onWriteOk?: (tag: string) => void;
   /** Событие объекта внутри окна faceplate: (имя объекта, вид события) — сопоставляется с событиями интерфейса типа. */
   onObjectEvent?: (item: string, event: string) => void;
+  /** Режим редактора: служебная отрисовка объектов (невидимая кнопка — рамка и сетка точек). */
+  edit?: boolean;
+  /** Действия события: открыть экран, открыть всплывающее окно, закрыть всплывающее окно. */
+  onOpenScreen?: (name: string) => void;
+  onOpenPopup?: (name: string) => void;
+  onClosePopup?: () => void;
+}
+
+/** Дополнительные возможности контекста: режим редактора и действия открытия/закрытия окон. */
+export interface CtxExtra {
+  edit?: boolean;
+  onOpenScreen?: (name: string) => void;
+  onOpenPopup?: (name: string) => void;
+  onClosePopup?: () => void;
 }
 
 /** Значение переменной (или её поля) из vars: точное имя, затем обход по точкам и индексам (ao.Speed.iMode, ao.aTemps[0]). */
@@ -36,8 +50,9 @@ function lookupVars(vars: Record<string, unknown> | undefined, ref: string): { f
   return { found: true, value: pathValue(vars[root], refRest(ref)) };
 }
 
-export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void, vars?: Record<string, unknown>, bindings?: InstanceBindings, level = 0, onNeedLevel?: (required: number, run: () => void) => void, onObjectEvent?: (item: string, event: string) => void, onWriteOk?: (tag: string) => void): Ctx {
+export function makeCtx(tags: TagSource, base: string, onWriteError?: (tag: string, e: Error) => void, vars?: Record<string, unknown>, bindings?: InstanceBindings, level = 0, onNeedLevel?: (required: number, run: () => void) => void, onObjectEvent?: (item: string, event: string) => void, onWriteOk?: (tag: string) => void, extra?: CtxExtra): Ctx {
   return {
+    ...extra,
     base,
     tags,
     vars,
@@ -248,19 +263,24 @@ def('base:bar', (o, ctx) => {
     <rect x="1" y="1" width=${(w - 2) * frac} height=${h - 2} fill=${String(prop(o, 'fill', ctx) ?? '#2E8B57')}></rect>`;
 });
 
-/** Выполнить действия события (setTag) в контексте объекта. */
+/** Выполнить действия события в контексте объекта: запись тега, открытие и закрытие окон. */
 function runActions(list: Action[] | undefined, ctx: Ctx): void {
   for (const ev of list ?? []) {
-    // действие без тега (только добавлено в редакторе) ничего не пишет
-    if (ev.action === 'setTag' && ev.tag) {
-      void ctx.write(ev.tag, ev.value).then(() => { ctx.onWriteOk?.(ev.tag); }, (e) => { ctx.onWriteError?.(ev.tag, e); });
+    if (ev.action === 'setTag') {
+      // действие без тега (только добавлено в редакторе) ничего не пишет
+      if (ev.tag) void ctx.write(ev.tag, ev.value).then(() => { ctx.onWriteOk?.(ev.tag); }, (e) => { ctx.onWriteError?.(ev.tag, e); });
+    } else if (ev.action === 'openScreen') {
+      if (ev.screen) ctx.onOpenScreen?.(ev.screen);
+    } else if (ev.action === 'openPopup') {
+      if (ev.popup) ctx.onOpenPopup?.(ev.popup);
+    } else if (ev.action === 'closePopup') {
+      ctx.onClosePopup?.();
     }
   }
 }
 
-def('base:button', (o, ctx) => {
-  const w = o.width ?? 100, h = o.height ?? 30;
-  // события кнопки — то, что даёт движок (DOM): click, press (pointerdown), release (pointerup)
+/** События объекта — то, что даёт движок (DOM): click, press (pointerdown), release (pointerup). */
+function eventHandlers(o: ScreenObject, ctx: Ctx): Record<'click' | 'press' | 'release', (e: Event) => void> {
   const onEvent = (kind: string) => (e: Event): void => {
     e.stopPropagation();
     const run = (): void => {
@@ -273,9 +293,32 @@ def('base:button', (o, ctx) => {
       if (ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run); else run();
     } else run();
   };
-  return svg`<g @click=${onEvent('click')} @pointerdown=${onEvent('press')} @pointerup=${onEvent('release')} style="cursor:pointer">
+  return { click: onEvent('click'), press: onEvent('press'), release: onEvent('release') };
+}
+
+def('base:button', (o, ctx) => {
+  const w = o.width ?? 100, h = o.height ?? 30;
+  const ev = eventHandlers(o, ctx);
+  return svg`<g @click=${ev.click} @pointerdown=${ev.press} @pointerup=${ev.release} style="cursor:pointer">
     <rect x="0" y="0" width=${w} height=${h} rx="4" fill=${String(prop(o, 'fill', ctx) ?? '#2b3a4a')} stroke=${String(prop(o, 'stroke', ctx) ?? '#4a5a6a')} stroke-width=${num(prop(o, 'strokeWidth', ctx), 1)}></rect>
     <text x=${w / 2} y=${h / 2 + 5} text-anchor="middle" fill="#e6e6e6" font-size="13" font-family="Segoe UI, sans-serif">${String(prop(o, 'text', ctx) ?? '')}</text>
+  </g>`;
+});
+
+// Невидимая кнопка: в runtime — прозрачная область с событиями кнопки, в редакторе — рамка и сетка точек.
+let hotspotSeq = 0;
+def('base:hotspot', (o, ctx) => {
+  const w = o.width ?? 120, h = o.height ?? 40;
+  if (ctx.edit) {
+    const id = 'vzh' + (++hotspotSeq);
+    return svg`<g pointer-events="none">
+      <defs><pattern id=${id} width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" style="fill:#A7B8C7;opacity:.8"></circle></pattern></defs>
+      <rect x="0" y="0" width=${w} height=${h} fill=${'url(#' + id + ')'} stroke="#16B8A6" stroke-width="1" stroke-dasharray="4 2"></rect>
+    </g>`;
+  }
+  const ev = eventHandlers(o, ctx);
+  return svg`<g @click=${ev.click} @pointerdown=${ev.press} @pointerup=${ev.release} style="cursor:pointer">
+    <rect x="0" y="0" width=${w} height=${h} fill="transparent" pointer-events="all"></rect>
   </g>`;
 });
 
@@ -321,7 +364,7 @@ function renderObject(o: ScreenObject, ctx: Ctx): TemplateResult {
       };
       if (needLevel(o, ctx.level) && ctx.onNeedLevel) ctx.onNeedLevel(o.level ?? 0, run);
       else run();
-    }, ctx.onWriteOk);
+    }, ctx.onWriteOk, { edit: ctx.edit, onOpenScreen: ctx.onOpenScreen, onOpenPopup: ctx.onOpenPopup, onClosePopup: ctx.onClosePopup });
     // Экземпляр занимает ровно область содержимого окна: его верхний левый угол
     // ставится в (x, y), пустые поля окна, в котором редактировался тип, отбрасываются.
     const b = contentBounds(type.objects ?? []);
@@ -359,7 +402,7 @@ function objectRefs(o: ScreenObject, base: string, out: Set<string>): void {
     if (refs.length) for (const r of refs) addTagPath(out, r, base);
     else addTagPath(out, src, base);
   }
-  for (const list of Object.values(o.events ?? {})) for (const ev of list ?? []) addTagPath(out, ev.tag, base);
+  for (const list of Object.values(o.events ?? {})) for (const ev of list ?? []) if (ev.action === 'setTag') addTagPath(out, ev.tag, base);
 }
 /**
  * Ссылка окна faceplate → путь тега: переменная внутреннего окна подставляется по привязке экземпляра
@@ -401,7 +444,7 @@ export function collectTagPaths(model: ScreenModel): string[] {
     const vars = new Set((type?.variables ?? []).map((v) => v.name));
     for (const list of Object.values(o.events ?? {})) {
       for (const ev of list ?? []) {
-        if (!ev.tag) continue;
+        if (ev.action !== 'setTag' || !ev.tag) continue;
         const tag = vars.has(refRoot(ev.tag)) ? resolveFaceplateRef(ev.tag, [bindings]) : ev.tag;
         if (tag) addTagPath(out, tag, '');
       }
@@ -412,7 +455,7 @@ export function collectTagPaths(model: ScreenModel): string[] {
 }
 
 export class ScadaScreen extends LitElement {
-  static override properties = { model: { type: Object }, tags: { type: Object }, vars: { attribute: false }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, level: { type: Number }, onNeedLevel: { attribute: false } };
+  static override properties = { model: { type: Object }, tags: { type: Object }, vars: { attribute: false }, rev: { type: Number }, tick: { state: true }, grid: { type: Number }, level: { type: Number }, edit: { type: Boolean }, onNeedLevel: { attribute: false }, onOpenScreen: { attribute: false }, onOpenPopup: { attribute: false }, onClosePopup: { attribute: false } };
   declare model?: ScreenModel;
   declare tags?: TagSource;
   /** Значения переменных для холста редактора типа faceplate (пример значений). */
@@ -423,6 +466,11 @@ export class ScadaScreen extends LitElement {
   declare onWriteError?: (tag: string, e: Error) => void;
   declare onWriteOk?: (tag: string) => void;
   declare onNeedLevel?: (required: number, run: () => void) => void;
+  /** Режим редактора: невидимая кнопка рисуется рамкой и сеткой точек. */
+  declare edit?: boolean;
+  declare onOpenScreen?: (name: string) => void;
+  declare onOpenPopup?: (name: string) => void;
+  declare onClosePopup?: () => void;
   declare tick: number;
   private unsub?: () => void;
   private readonly gridPat = 'vz' + Math.random().toString(36).slice(2, 8);
@@ -456,7 +504,7 @@ export class ScadaScreen extends LitElement {
       preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
       <rect x="0" y="0" width=${m.width} height=${m.height} fill=${m.background ?? '#0e141a'}></rect>
       ${g > 0 ? svg`<defs><pattern id=${this.gridPat} width=${g} height=${g} patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r="1.6" style=${`fill:${m.gridColor ?? 'var(--mute,#A7B8C7)'};opacity:.5`}/></pattern></defs><rect x="0" y="0" width=${m.width} height=${m.height} fill=${'url(#' + this.gridPat + ')'}></rect>` : svg``}
-      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, this.vars, undefined, this.level ?? 0, this.onNeedLevel, undefined, this.onWriteOk)))}
+      ${m.objects.map((o) => renderObject(o, makeCtx(this.tags!, '', this.onWriteError, this.vars, undefined, this.level ?? 0, this.onNeedLevel, undefined, this.onWriteOk, { edit: this.edit, onOpenScreen: this.onOpenScreen, onOpenPopup: this.onOpenPopup, onClosePopup: this.onClosePopup })))}
     </svg>`;
   }
 }
@@ -471,6 +519,10 @@ export interface MountOptions {
   level?: number;
   /** Вызывается при клике по объекту с недостаточным уровнем; `run` выполняет действие. */
   onNeedLevel?: (required: number, run: () => void) => void;
+  /** Действия события: открыть экран, открыть всплывающее окно, закрыть всплывающее окно. */
+  onOpenScreen?: (name: string) => void;
+  onOpenPopup?: (name: string) => void;
+  onClosePopup?: () => void;
 }
 
 /** Подключить экран к контейнеру. Возвращает отмену и установку уровня. */
@@ -482,6 +534,9 @@ export function mountScreen(container: HTMLElement, model: ScreenModel, tags: Ta
   el.onNeedLevel = opts.onNeedLevel;
   el.onWriteError = opts.onWriteError;
   el.onWriteOk = opts.onWriteOk;
+  el.onOpenScreen = opts.onOpenScreen;
+  el.onOpenPopup = opts.onOpenPopup;
+  el.onClosePopup = opts.onClosePopup;
   el.tags = tags;
   container.append(el);
   return { dispose: () => { el.remove(); }, setLevel: (level: number) => { el.level = level; } };

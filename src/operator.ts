@@ -162,6 +162,11 @@ const el = <T extends HTMLElement>(id: string): T => document.getElementById(id)
 type Mounted = { dispose(): void; setLevel(level: number): void };
 let current: Mounted | undefined;
 let wsHandle: WsHandle | undefined;
+/** Открытые всплывающие окна поверх экрана (последнее — сверху). */
+interface PopupView { name: string; box: HTMLElement; dispose(): void; setLevel(level: number): void }
+const popups: PopupView[] = [];
+/** Раздел viz, загруженный текущим экраном: из него читаются документы всплывающих окон. */
+let currentSection: Record<string, unknown> = {};
 
 /** Текущий уровень доступа пользователя (из /api/session и WS session). */
 let userLevel = 0;
@@ -170,6 +175,7 @@ let pendingAction: { required: number; run: () => void } | undefined;
 function applyLevel(level: number): void {
   userLevel = Number.isFinite(level) ? level : 0;
   current?.setLevel(userLevel);
+  for (const p of popups) p.setLevel(userLevel);
 }
 
 function showLogin(required?: number): void {
@@ -256,6 +262,95 @@ function clearWriteError(): void {
   if (el('err').textContent?.startsWith('Запись тега ')) el('err').textContent = '';
 }
 
+/** Закрыть всплывающее окно по имени. */
+function closePopup(name: string): void {
+  const i = popups.findIndex((p) => p.name === name);
+  if (i < 0) return;
+  const [p] = popups.splice(i, 1);
+  p.dispose();
+  p.box.remove();
+}
+
+/** Закрыть все всплывающие окна (при смене экрана). */
+function closeAllPopups(): void {
+  for (const p of [...popups]) closePopup(p.name);
+}
+
+/** Открыть всплывающее окно поверх экрана: верхняя панель (перетаскивание и закрытие) — по полю titleBar документа. */
+function openPopup(name: string): void {
+  const model = currentSection[`popups/${name}.json`] as ScreenModel | undefined;
+  if (!model) { el('err').textContent = `всплывающее окно ${name} не найдено`; return; }
+  if (!wsHandle) return;
+  // окно уже открыто — поднимаем его наверх
+  const exist = popups.find((p) => p.name === name);
+  if (exist) { el('popups').append(exist.box); return; }
+  const stage = el('stage');
+  const layer = el('popups');
+  const titleBar = model.titleBar !== false;
+  const box = document.createElement('div');
+  box.className = 'viz-popup';
+  box.dataset.popup = name;
+  if (titleBar) {
+    const bar = document.createElement('div');
+    bar.className = 'viz-popup-bar';
+    const cap = document.createElement('span');
+    cap.className = 'viz-popup-title';
+    cap.textContent = model.title ?? name;
+    const x = document.createElement('button');
+    x.className = 'viz-popup-x';
+    x.type = 'button';
+    x.title = 'Закрыть';
+    x.textContent = '×';
+    x.addEventListener('click', () => closePopup(name));
+    bar.append(cap, x);
+    bar.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('.viz-popup-x')) return;
+      const r = box.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      const ox = e.clientX - r.left, oy = e.clientY - r.top;
+      bar.setPointerCapture(e.pointerId);
+      const move = (ev: PointerEvent): void => {
+        const nx = Math.min(Math.max(0, ev.clientX - sr.left - ox), Math.max(0, sr.width - r.width));
+        const ny = Math.min(Math.max(0, ev.clientY - sr.top - oy), Math.max(0, sr.height - r.height));
+        box.style.left = `${Math.round(nx)}px`;
+        box.style.top = `${Math.round(ny)}px`;
+      };
+      const up = (): void => {
+        bar.removeEventListener('pointermove', move);
+        bar.removeEventListener('pointerup', up);
+        bar.removeEventListener('pointercancel', up);
+      };
+      bar.addEventListener('pointermove', move);
+      bar.addEventListener('pointerup', up);
+      bar.addEventListener('pointercancel', up);
+    });
+    box.append(bar);
+  }
+  const body = document.createElement('div');
+  body.className = 'viz-popup-body';
+  body.style.width = `${model.width}px`;
+  body.style.height = `${model.height}px`;
+  box.append(body);
+  // начальное положение — по центру области экрана
+  box.style.left = `${Math.max(0, Math.round((stage.clientWidth - model.width) / 2))}px`;
+  box.style.top = `${Math.max(0, Math.round((stage.clientHeight - model.height - (titleBar ? 30 : 0)) / 2))}px`;
+  layer.append(box);
+  const paths = collectTagPaths(model);
+  void wsHandle.subscribePaths(paths).then(() => {
+    if (!box.isConnected) return;
+    const mounted = mountScreen(body, model, wsHandle!.tags, {
+      onWriteError: (tag, e) => showWriteError(tag, e),
+      onWriteOk: () => clearWriteError(),
+      level: userLevel,
+      onNeedLevel: (required, run) => needLevel(required, run),
+      onOpenScreen: (n) => { void openScreen(n).catch((e) => { el('err').textContent = e?.message ?? String(e); }); },
+      onOpenPopup: (n) => openPopup(n),
+      onClosePopup: () => closePopup(name),
+    });
+    mounted.setLevel(userLevel);
+    popups.push({ name, box, dispose: () => mounted.dispose(), setLevel: (lv) => mounted.setLevel(lv) });
+  });
+}
+
 async function openScreen(name: string): Promise<void> {
   clearWriteError();
   el('err').textContent = '';
@@ -263,7 +358,7 @@ async function openScreen(name: string): Promise<void> {
   setCatalogFromSection(section);
   let tagTypes: Record<string, string> = {};
   try { tagTypes = Object.fromEntries(((await api('/api/tags?limit=5000')).items ?? []).map((t: any) => [t.name, t.dataType])); } catch { /* без списка тегов проверяем только наличие типа */ }
-  const problems = validateSection(section, (t) => tagTypes[t] ?? tagTypes[t.split('.')[0]]);
+  const problems = validateSection(section, (t) => tagTypes[t] ?? tagTypes[t.split('.')[0]]).filter((p) => p.level === 'error');
   if (problems.length) {
     el('err').textContent = `Проект содержит ошибки: ${problems.slice(0, 3).map((p) => p.message).join('; ')}`;
     return;
@@ -272,6 +367,8 @@ async function openScreen(name: string): Promise<void> {
   const model = section[key] as ScreenModel;
   if (!model) throw new Error(`экран ${name} не найден`);
 
+  currentSection = section;
+  closeAllPopups();
   current?.dispose();
   if (!wsHandle) {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -284,6 +381,8 @@ async function openScreen(name: string): Promise<void> {
     onWriteOk: () => clearWriteError(),
     level: userLevel,
     onNeedLevel: (required, run) => needLevel(required, run),
+    onOpenScreen: (n) => { void openScreen(n).catch((e) => { el('err').textContent = e?.message ?? String(e); }); },
+    onOpenPopup: (n) => openPopup(n),
   });
   el('screenTitle').textContent = `${model.name} (${model.width}×${model.height})`;
 }

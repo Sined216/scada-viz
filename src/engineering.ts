@@ -2,7 +2,7 @@
 // панель «Свойства», тулбокс объектов и дерево слоёв. Подключение — только через договор activate(shell).
 import { html, nothing, render, svg, type TemplateResult } from 'lit';
 import { SHELL_VERSION, type Activate, type DialogAnswer, type DialogSpec, type DragPayload, type EditorContext, type EditorInstance, type LibraryItemDoc, type PanelContext, type Shell, type TreeNode, type TreeMenuAction } from '@scada/ui-sdk';
-import { objectEvents, setObjectLevel, typeOf, type PropSpec, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
+import { objectEvents, setObjectLevel, typeOf, type Action, type PropSpec, type FaceplateEvent, type FaceplateType, type ScreenModel, type ScreenObject, type TagSource } from './model.js';
 import { migrateInstanceBindings, migrateLegacyType, renameBindings, renameVarRefs, validateFaceplate } from './validate.js';
 import { fieldLeaves, refRoot, sampleUdt, type ScadaTypeDoc } from './udt.js';
 import { faceplateComment, faceplateRequires, FACEPLATES_PREFIX, LIBRARY_PREFIX, getFaceplate, loadScadaTypes, setCatalog, unwrapFaceplate, upsertCatalog, wrapFaceplate, type FaceplateLibraryItem } from './faceplates.js';
@@ -14,6 +14,7 @@ import './renderer.js'; // регистрация <scada-screen>
 
 const MODULE_ID = 'viz';
 const SCREENS_PREFIX = `modules/${MODULE_ID}/screens/`;
+const POPUPS_PREFIX = `modules/${MODULE_ID}/popups/`;
 const noopTags: TagSource = { get: () => undefined, subscribe: () => () => {}, write: () => {} };
 
 /** Прочитать все типы faceplate проекта в общий каталог (используют редактор экрана и редактор типа). */
@@ -119,12 +120,13 @@ const TOOL_ICONS: Record<string, TemplateResult> = {
   'base:bar': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 10.5V7M8 10.5V5.5M11 10.5V8"/></svg>`,
   'base:gauge': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 11.5a5.5 5.5 0 0 1 11 0M8 11.5l3-3.2"/></svg>`,
   'base:button': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h11v6h-11z"/></svg>`,
+  'base:hotspot': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11v7h-11z" stroke-dasharray="2 1.5"/><circle cx="6" cy="8" r="0.7"/><circle cx="8.5" cy="8" r="0.7"/><circle cx="11" cy="8" r="0.7"/></svg>`,
   'faceplate:AnalogOutput': svg`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5 6h6M5 8.5h6M5 11h3"/></svg>`,
 };
 // Группы тулбокса — как в TIA Portal: «Базовые объекты» и «Элементы»
 const TOOL_GROUPS: Array<{ title: string; types: string[] }> = [
   { title: 'Базовые объекты', types: ['base:line', 'base:ellipse', 'base:circle', 'base:rect', 'base:text', 'base:image'] },
-  { title: 'Элементы', types: ['base:value', 'base:bar', 'base:gauge', 'base:button'] },
+  { title: 'Элементы', types: ['base:value', 'base:bar', 'base:gauge', 'base:button', 'base:hotspot'] },
 ];
 
 function injectStyles(): void {
@@ -370,10 +372,17 @@ class ScreenEditor implements EditorInstance {
   private zoom = 1;
   private fit = true;
   protected path: string;
+  /** Документ — всплывающее окно (popups/): в свойствах доступны заголовок и верхняя панель. */
+  protected readonly isPopup: boolean;
+  /** Имена экранов проекта — цели действия «Открыть окно». */
+  protected screenNames: string[] = [];
+  /** Имена всплывающих окон проекта — цели действий «Открыть/Закрыть всплывающее окно». */
+  protected popupNames: string[] = [];
 
-  constructor(protected ctx: EditorContext, protected name: string, opts: { path?: string; pattern?: RegExp } = {}) {
+  constructor(protected ctx: EditorContext, protected name: string, opts: { path?: string; pattern?: RegExp; popup?: boolean } = {}) {
     if (!(opts.pattern ?? /^[\w-]+$/).test(name)) throw new Error(`недопустимое имя документа: "${name}"`);
-    this.path = opts.path ?? `${SCREENS_PREFIX}${name}.json`;
+    this.path = opts.path ?? (opts.popup ? `${POPUPS_PREFIX}${name}.json` : `${SCREENS_PREFIX}${name}.json`);
+    this.isPopup = opts.popup === true;
     injectStyles();
     this.element.className = 'viz-ed';
     this.element.style.cssText = 'display:flex;flex-direction:column;min-height:0;flex:1';
@@ -382,11 +391,12 @@ class ScreenEditor implements EditorInstance {
   async init(): Promise<this> {
     await loadFaceplateCatalog(this.ctx);
     this.tagTypes = await loadTagTypes(this.ctx);
+    await this.loadActionTargets();
     // рабочая версия проекта (draft — полная копия work/); сохранённый файл рабочей папки — только для отметки «изменено»
     const f = await this.ctx.project.read(this.path);
     const s = await this.ctx.project.read(this.path, { saved: true }).catch(() => null);
     const content: string | null = f ? f.content : null;
-    this.doc = content ? JSON.parse(content) as ScreenModel : { name: this.name, width: 1280, height: 720, background: '#0e141a', objects: [] };
+    this.doc = content ? JSON.parse(content) as ScreenModel : this.isPopup ? emptyPopup(this.name) : emptyScreen(this.name);
     this.doc.objects ??= [];
     let dirty = false;
     if (content !== null) {
@@ -1002,7 +1012,7 @@ class ScreenEditor implements EditorInstance {
       </div>
       <div class="viz-canvas">
         <div class="viz-workspace" style=${this.workspaceStyle()}>
-          <scada-screen .model=${this.visibleDoc()} .tags=${noopTags} .vars=${this.previewVars()} .rev=${this.revision} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
+          <scada-screen .model=${this.visibleDoc()} .tags=${noopTags} .vars=${this.previewVars()} .rev=${this.revision} .edit=${true} .grid=${gridState.show ? gridState.size : undefined}></scada-screen>
           <svg class="viz-overlay" viewBox="0 0 ${this.doc.width} ${this.doc.height}"
             @mousedown=${this.onDown} @contextmenu=${this.onContextMenu}>${this.selectionRect()}</svg>
         </div>
@@ -1136,7 +1146,7 @@ class ScreenEditor implements EditorInstance {
   }
   private renderSize(el: HTMLElement): void {
     const toPx = (v: number): number => { const n = Math.round(v); return Number.isFinite(n) && n >= 1 ? n : 1; };
-    const set = (key: 'width' | 'height', value: unknown): void => {
+    const set = (key: 'width' | 'height' | 'title' | 'titleBar', value: unknown): void => {
       this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
       (this.doc as unknown as Record<string, unknown>)[key] = value;
       this.revision++; this.changed();
@@ -1146,6 +1156,10 @@ class ScreenEditor implements EditorInstance {
       ${group('size:main', 'Размер окна', html`
         ${pairField('Ширина/Высота, px', this.doc.width, (n) => set('width', toPx(n)), this.doc.height, (n) => set('height', toPx(n)))}
       `)}
+      ${this.isPopup ? group('size:popup', 'Всплывающее окно', html`
+        <label class="viz-row"><span>Заголовок</span><input placeholder=${this.name} .value=${this.doc.title ?? ''} @change=${(e: Event) => set('title', (e.target as HTMLInputElement).value.trim() || undefined)}></label>
+        <label class="viz-row"><span>Верхняя панель</span><input type="checkbox" title="Показывать верхнюю панель: перетаскивание и закрытие окна" .checked=${this.doc.titleBar !== false} @change=${(e: Event) => set('titleBar', (e.target as HTMLInputElement).checked)}></label>
+      `) : nothing}
     </div>`, el);
   }
   private renderLook(el: HTMLElement): void {
@@ -1313,13 +1327,28 @@ class ScreenEditor implements EditorInstance {
    * события: список назначенных действий и выбор «<Добавить действие>».
    */
   private renderEventActions(el: HTMLElement, o: ScreenObject, kind: string): void {
+    // цели действий (экраны и всплывающие окна) обновляются при показе подвкладки; список перерисовывается при изменении
+    void this.loadActionTargets().then((changed) => { if (changed && el.isConnected) this.renderEventActions(el, o, kind); });
     const list = o.events?.[kind] ?? [];
+    const title = (a: Action): string => a.action === 'setTag' ? 'Записать тег'
+      : a.action === 'openScreen' ? 'Открыть окно'
+      : a.action === 'openPopup' ? 'Открыть всплывающее окно'
+      : 'Закрыть всплывающее окно';
+    const target = (names: string[], cur: string): TemplateResult => {
+      const all = cur && !names.includes(cur) ? [cur, ...names] : names;
+      return html`${all.length ? all.map((n) => html`<option value=${n} ?selected=${n === cur}>${n}</option>`) : html`<option value="">— нет —</option>`}`;
+    };
     render(html`<div class="viz-props">
       ${list.length
         ? list.map((act, i) => html`
-          <div class="viz-tgroup-title">Записать тег <button class="viz-del-action" title="Удалить действие" @click=${() => this.removeEventAction(o, kind, i)}>×</button></div>
-          <label class="viz-row"><span>Тег записи</span><input placeholder="Тег или переменная типа" .value=${act.tag ?? ''} @input=${(e: Event) => this.setEventAction(o, kind, i, 'tag', (e.target as HTMLInputElement).value)}></label>
-          <label class="viz-row"><span>Значение</span><input placeholder="1" .value=${act.value === undefined ? '' : String(act.value)} @input=${(e: Event) => this.setEventAction(o, kind, i, 'value', (e.target as HTMLInputElement).value)}></label>`)
+          <div class="viz-tgroup-title">${title(act)} <button class="viz-del-action" title="Удалить действие" @click=${() => this.removeEventAction(o, kind, i)}>×</button></div>
+          ${act.action === 'setTag' ? html`
+            <label class="viz-row"><span>Тег записи</span><input placeholder="Тег или переменная типа" .value=${act.tag ?? ''} @input=${(e: Event) => this.setEventAction(o, kind, i, 'tag', (e.target as HTMLInputElement).value)}></label>
+            <label class="viz-row"><span>Значение</span><input placeholder="1" .value=${act.value === undefined ? '' : String(act.value)} @input=${(e: Event) => this.setEventAction(o, kind, i, 'value', (e.target as HTMLInputElement).value)}></label>` : nothing}
+          ${act.action === 'openScreen' ? html`
+            <label class="viz-row"><span>Экран</span><select @change=${(e: Event) => this.setEventAction(o, kind, i, 'screen', (e.target as HTMLSelectElement).value)}>${target(this.screenNames, act.screen)}</select></label>` : nothing}
+          ${act.action === 'openPopup' ? html`
+            <label class="viz-row"><span>Всплывающее окно</span><select @change=${(e: Event) => this.setEventAction(o, kind, i, 'popup', (e.target as HTMLSelectElement).value)}>${target(this.popupNames, act.popup)}</select></label>` : nothing}`)
         : html`<div class="viz-props mute">Действия не заданы</div>`}
       <select class="viz-add-action" title="Добавить действие" @change=${(e: Event) => {
         const sel = e.target as HTMLSelectElement;
@@ -1329,14 +1358,38 @@ class ScreenEditor implements EditorInstance {
       }}>
         <option value="">&lt;Добавить действие&gt;</option>
         <option value="setTag">Записать тег</option>
+        <option value="openScreen">Открыть окно</option>
+        <option value="openPopup">Открыть всплывающее окно</option>
+        <option value="closePopup">Закрыть всплывающее окно</option>
       </select>
     </div>`, el);
   }
+  /** Обновить списки экранов и всплывающих окон проекта; true — состав изменился. */
+  protected async loadActionTargets(): Promise<boolean> {
+    const names = async (prefix: string): Promise<string[]> => {
+      try {
+        const files = await this.ctx.project.list(prefix, { draft: true });
+        return files.filter((f) => f.path.startsWith(prefix) && f.path.endsWith('.json'))
+          .map((f) => f.path.slice(prefix.length, -'.json'.length)).sort();
+      } catch { return []; }
+    };
+    const s = await names(SCREENS_PREFIX);
+    const p = await names(POPUPS_PREFIX);
+    const changed = s.join('|') !== this.screenNames.join('|') || p.join('|') !== this.popupNames.join('|');
+    this.screenNames = s;
+    this.popupNames = p;
+    return changed;
+  }
   private addEventAction(o: ScreenObject, kind: string, action: string): void {
-    if (action !== 'setTag') return;
+    let next: Action;
+    if (action === 'setTag') next = { action: 'setTag', tag: '', value: '' };
+    else if (action === 'openScreen') next = { action: 'openScreen', screen: this.screenNames[0] ?? '' };
+    else if (action === 'openPopup') next = { action: 'openPopup', popup: this.popupNames[0] ?? '' };
+    else if (action === 'closePopup') next = { action: 'closePopup' };
+    else return;
     this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
     const events = (o.events ??= {});
-    (events[kind] ??= []).push({ action: 'setTag', tag: '', value: '' });
+    (events[kind] ??= []).push(next);
     this.revision++; this.changed();
   }
   private removeEventAction(o: ScreenObject, kind: string, i: number): void {
@@ -1349,11 +1402,15 @@ class ScreenEditor implements EditorInstance {
     if (!Object.keys(events).length) delete o.events;
     this.revision++; this.changed();
   }
-  private setEventAction(o: ScreenObject, kind: string, i: number, key: 'tag' | 'value', value: string): void {
+  private setEventAction(o: ScreenObject, kind: string, i: number, key: 'tag' | 'value' | 'screen' | 'popup', value: string): void {
     const act = o.events?.[kind]?.[i];
     if (!act) return;
     this.undoStack.push(JSON.stringify(this.doc)); this.redoStack = [];
-    if (key === 'tag') act.tag = value.trim(); else act.value = value;
+    if (act.action === 'setTag' && (key === 'tag' || key === 'value')) {
+      if (key === 'tag') act.tag = value.trim(); else act.value = value;
+    } else if (act.action === 'openScreen' && key === 'screen') act.screen = value;
+    else if (act.action === 'openPopup' && key === 'popup') act.popup = value;
+    else return;
     this.revision++; this.changed();
   }
   /** Подвкладка «Интерфейс» экземпляра faceplate: привязки переменных типа к тегам проекта. */
@@ -1621,7 +1678,7 @@ class FaceplateEditor extends ScreenEditor {
     for (const o of this.typeDoc.objects ?? []) {
       for (const [property, variable] of Object.entries(o.bindings ?? {})) if (refRoot(variable) === v.name) used.push(`${o.name}.${property}`);
       if (typeof o.props?.source === 'string' && refRoot(o.props.source) === v.name) used.push(`${o.name}.props.source`);
-      for (const list of Object.values(o.events ?? {})) for (const ev of list ?? []) if (ev.tag && refRoot(ev.tag) === v.name) used.push(`${o.name}.click`);
+      for (const list of Object.values(o.events ?? {})) for (const ev of list ?? []) if (ev.action === 'setTag' && ev.tag && refRoot(ev.tag) === v.name) used.push(`${o.name}.click`);
     }
     if (used.length) {
       this.ctx.messages.post({ level: 'error', source: 'Визуализация',
@@ -1911,6 +1968,16 @@ function emptyScreen(name: string): ScreenModel {
   return { name, width: 1280, height: 720, background: '#0e141a', objects: [] };
 }
 
+/** Свободное имя всплывающего окна по умолчанию: popup1, popup2, … */
+function nextPopupName(names: string[]): string {
+  for (let i = 1; ; i++) if (!names.includes(`popup${i}`)) return `popup${i}`;
+}
+
+/** Шаблон пустого всплывающего окна: верхняя панель видна (перетаскивание и закрытие). */
+function emptyPopup(name: string): ScreenModel {
+  return { name, width: 480, height: 320, background: '#0e141a', titleBar: true, objects: [] };
+}
+
 /**
  * Элемент панели «Слои». Живёт в правой панели оболочки, которая не подписана на каналы редактора,
  * поэтому сам подписывается на событие `viz-doc` и перерисовывается; при переключении вкладки
@@ -2050,6 +2117,13 @@ export const activate: Activate = (shell: Shell): void => {
     ed.dialog = shell.dialog ?? null;
     return ed;
   } });
+  // Всплывающее окно — тот же документ экрана, но из папки popups/ и со свойствами окна (заголовок, верхняя панель).
+  shell.editors.register('popup', { open: async (ctx: EditorContext) => {
+    const ed = await new ScreenEditor(ctx, ctx.object.id, { popup: true }).init();
+    ed.libraryDrop = makeLibraryDrop(ed, ctx);
+    ed.dialog = shell.dialog ?? null;
+    return ed;
+  } });
   /** Где используется тип faceplate: экраны проекта и другие типы (их окна) — рабочая папка и черновик. */
   const faceplateUsers = async (name: string): Promise<string[]> => {
     if (!shell.project) return [];
@@ -2069,6 +2143,7 @@ export const activate: Activate = (shell: Shell): void => {
       }
     };
     await scan(SCREENS_PREFIX, 'экран');
+    await scan(POPUPS_PREFIX, 'всплывающее окно');
     await scan(FACEPLATES_PREFIX, 'шаблон', `${FACEPLATES_PREFIX}${name}.json`);
     return out;
   };
@@ -2150,6 +2225,7 @@ export const activate: Activate = (shell: Shell): void => {
   };
   shell.panels.register('toolbox', { title: 'Тулбокс', when: 'editor:screen', render: renderToolbox });
   shell.panels.register('toolbox-faceplate', { title: 'Тулбокс', when: 'editor:faceplate', render: renderToolbox });
+  shell.panels.register('toolbox-popup', { title: 'Тулбокс', when: 'editor:popup', render: renderToolbox });
   // Слои — вкладка правой панели: 30 слоёв с объектами, кнопки порядка Z сверху.
   const renderLayers = (el: HTMLElement, active: PanelContext): void => {
     const ed = active.editor as ScreenEditor | null;
@@ -2158,6 +2234,7 @@ export const activate: Activate = (shell: Shell): void => {
   };
   shell.panels.register('layers', { title: 'Слои', when: 'editor:screen', render: renderLayers });
   shell.panels.register('layers-faceplate', { title: 'Слои', when: 'editor:faceplate', render: renderLayers });
+  shell.panels.register('layers-popup', { title: 'Слои', when: 'editor:popup', render: renderLayers });
   // Узел «Экраны» раскрывается как «Типы»/«Теги»: каждый экран — команда, открывающая редактор.
   // Правая кнопка по узлу → «Создать экран»: имя спрашивается диалогом оболочки, экран сразу открывается.
   shell.tree.provide('screens', {
@@ -2166,13 +2243,15 @@ export const activate: Activate = (shell: Shell): void => {
         const r = await fetch('/api/eng/files?prefix=' + encodeURIComponent('modules/viz/screens/') + '&draft=1');
         if (!r.ok) return [];
         const j = (await r.json()) as { files?: Array<{ path: string }> };
-        return (j.files ?? [])
+        const screens = (j.files ?? [])
           .filter((f) => f.path.startsWith('modules/viz/screens/') && f.path.endsWith('.json'))
           .map((f) => {
             const name = f.path.slice('modules/viz/screens/'.length, -'.json'.length);
             return { id: `screen:${name}`, title: name, kind: 'command' as const, icon: 'screen', open: { kind: 'viz:screen', id: name } };
           })
           .sort((a, b) => a.title.localeCompare(b.title));
+        // подпапка «Всплывающие окна»: свой провайдер дерева с id viz:popups
+        return [{ id: 'viz:popups', title: 'Всплывающие окна', kind: 'container' as const, icon: 'screen' }, ...screens];
       } catch { return []; }
     },
     menu: (nodeId: string): TreeMenuAction[] => {
@@ -2228,6 +2307,82 @@ export const activate: Activate = (shell: Shell): void => {
               if (!f) { shell.messages.post({ level: 'warning', source: 'Визуализация', text: `экран "${name}" уже удалён` }); return; }
               await api.remove(path, f.version);
               shell.messages.post({ level: 'info', source: 'Визуализация', text: `экран "${name}" удалён` });
+            } catch (e) { fail(e); }
+          },
+        }];
+      }
+      return [];
+    },
+  });
+  // Подпапка «Всплывающие окна» дерева слева: документы popups/<имя>.json, создание и удаление — правая кнопка по узлу.
+  shell.tree.provide('popups', {
+    children: async (): Promise<TreeNode[]> => {
+      try {
+        const r = await fetch('/api/eng/files?prefix=' + encodeURIComponent(POPUPS_PREFIX) + '&draft=1');
+        if (!r.ok) return [];
+        const j = (await r.json()) as { files?: Array<{ path: string }> };
+        return (j.files ?? [])
+          .filter((f) => f.path.startsWith(POPUPS_PREFIX) && f.path.endsWith('.json'))
+          .map((f) => {
+            const name = f.path.slice(POPUPS_PREFIX.length, -'.json'.length);
+            return { id: `popup:${name}`, title: name, kind: 'command' as const, icon: 'screen', open: { kind: 'viz:popup', id: name } };
+          })
+          .sort((a, b) => a.title.localeCompare(b.title));
+      } catch { return []; }
+    },
+    menu: (nodeId: string): TreeMenuAction[] => {
+      const api = shell.project, open = shell.open, ask = shell.dialog, close = shell.close;
+      if (!api) return [];
+      const fail = (e: unknown): void => shell.messages.post({ level: 'error', source: 'Визуализация', text: e instanceof Error ? e.message : String(e) });
+      // Узел «Всплывающие окна»: создать окно.
+      if (nodeId === 'viz:popups' || nodeId.endsWith(':popups')) {
+        if (!open) return [];
+        return [{
+          id: 'createPopup',
+          label: 'Создать всплывающее окно…',
+          run: async (): Promise<void> => {
+            try {
+              const files = await api.list(POPUPS_PREFIX, { draft: true });
+              const names = files
+                .filter((f) => f.path.startsWith(POPUPS_PREFIX) && f.path.endsWith('.json'))
+                .map((f) => f.path.slice(POPUPS_PREFIX.length, -'.json'.length));
+              const r = await ask?.({
+                title: 'Новое всплывающее окно',
+                fields: [{ id: 'name', label: 'Имя окна', value: nextPopupName(names) }],
+                buttons: [{ id: 'ok', label: 'Создать', primary: true }, { id: 'cancel', label: 'Отмена' }],
+              });
+              if (!r || r.button !== 'ok') return;
+              const name = (r.values.name ?? '').trim();
+              if (!/^[\w-]+$/.test(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `недопустимое имя всплывающего окна: "${name}"` }); return; }
+              if (names.includes(name)) { shell.messages.post({ level: 'error', source: 'Визуализация', text: `всплывающее окно "${name}" уже существует` }); return; }
+              await api.draft(`${POPUPS_PREFIX}${name}.json`, JSON.stringify(emptyPopup(name), null, 2) + '\n');
+              open({ kind: 'viz:popup', id: name });
+            } catch (e) { fail(e); }
+          },
+        }];
+      }
+      // Всплывающее окно в дереве: удалить вместе с файлом (с подтверждением).
+      const m = /^popup:(.+)$/.exec(nodeId);
+      if (m) {
+        const name = m[1];
+        return [{
+          id: 'deletePopup',
+          label: 'Удалить всплывающее окно…',
+          run: async (): Promise<void> => {
+            try {
+              const r = await ask?.({
+                title: 'Удалить всплывающее окно',
+                text: `Всплывающее окно "${name}" и его файл будут удалены.`,
+                buttons: [{ id: 'ok', label: 'Удалить', primary: true }, { id: 'cancel', label: 'Отмена' }],
+              });
+              if (!r || r.button !== 'ok') return;
+              close?.({ kind: 'viz:popup', id: name });
+              const path = `${POPUPS_PREFIX}${name}.json`;
+              await api.draft(path, null).catch(() => {});
+              const f = await api.read(path);
+              if (!f) { shell.messages.post({ level: 'warning', source: 'Визуализация', text: `всплывающее окно "${name}" уже удалено` }); return; }
+              await api.remove(path, f.version);
+              shell.messages.post({ level: 'info', source: 'Визуализация', text: `всплывающее окно "${name}" удалено` });
             } catch (e) { fail(e); }
           },
         }];

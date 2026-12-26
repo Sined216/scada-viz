@@ -43,6 +43,14 @@
         ]
       },
       {
+        "id": "popup",
+        "title": "Всплывающее окно",
+        "multiple": true,
+        "acceptsLibraryKinds": [
+          "faceplate"
+        ]
+      },
+      {
         "id": "faceplate",
         "title": "Тип faceplate",
         "multiple": true,

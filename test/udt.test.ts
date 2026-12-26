@@ -168,7 +168,9 @@ test('UDT: переименование переменной меняет кор
   assert.equal(o.props!.fill, 'ao2', 'другое имя не переименовано');
   assert.equal(o.dynamics!.fill.source, '{a2.rValue} >= 90 ? "#ff6b6b" : "#e6e6e6"');
   assert.equal(o.dynamics!.stroke.source, 'a2.aTemps[0]');
-  assert.equal(o.events!.click![0].tag, 'a2.rValue');
+  const ev = o.events!.click![0];
+  assert.equal(ev.action, 'setTag');
+  if (ev.action === 'setTag') assert.equal(ev.tag, 'a2.rValue');
 });
 
 test('UDT: выражение читает элемент массива и поле вложенного типа', () => {
